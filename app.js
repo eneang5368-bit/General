@@ -1707,17 +1707,32 @@ async function triggerInstallApp() {
   let stepsHtml = '';
   let footerArrow = '';
 
-  if (dev.isInApp || dev.isIOSNonSafari) {
+  if (dev.isInApp) {
     const browserName = dev.isIOS ? 'Safari 🧭' : 'Chrome 🌐';
     stepsHtml = state.lang === 'km' ? `
-      <div class="install-step"><span class="install-step-num">1</span><span>ចុចប៊ូតុង <b>⋯</b> ឬ <b>Open in ${browserName}</b> ជាមុនសិន</span></div>
-      <div class="install-step"><span class="install-step-num">2</span><span>រួចចុច <b>📲 ដំឡើង / Add to Home Screen</b> ដើម្បីដាក់លើអេក្រង់ដើម</span></div>
+      <div class="install-step"><span class="install-step-num">1</span><span>ចុចប៊ូតុង <b>⋯</b> រួចជ្រើសរើស <b>Open in ${browserName}</b> ជាមុនសិន</span></div>
+      <div class="install-step"><span class="install-step-num">2</span><span>ពេលបើកក្នុង ${browserName} រួច ចុច <b>Share</b> ${shareSvg} → <b>➕ Add to Home Screen</b></span></div>
     ` : (state.lang === 'zh' ? `
-      <div class="install-step"><span class="install-step-num">1</span><span>先点击右上角 <b>⋯</b> 选择在 <b>${browserName}</b> 打开</span></div>
-      <div class="install-step"><span class="install-step-num">2</span><span>然后点击 <b>📲 添加到主屏幕</b> 即可安装</span></div>
+      <div class="install-step"><span class="install-step-num">1</span><span>先点击 <b>⋯</b> 选择在 <b>${browserName}</b> 中打开</span></div>
+      <div class="install-step"><span class="install-step-num">2</span><span>打开后点击 <b>分享</b> ${shareSvg} → <b>➕ 添加到主屏幕</b></span></div>
     ` : `
       <div class="install-step"><span class="install-step-num">1</span><span>Tap <b>⋯</b> and choose <b>Open in ${browserName}</b> first</span></div>
-      <div class="install-step"><span class="install-step-num">2</span><span>Then tap <b>📲 Add to Home Screen</b> to install</span></div>
+      <div class="install-step"><span class="install-step-num">2</span><span>Then tap browser <b>Share</b> ${shareSvg} → <b>➕ Add to Home Screen</b></span></div>
+    `);
+  } else if (dev.isIOSNonSafari) {
+    // Chrome / Edge / Firefox on iPhone (iOS 16.4+ supports direct Share ⬆️ -> Add to Home Screen!)
+    stepsHtml = state.lang === 'km' ? `
+      <div class="install-step"><span class="install-step-num">1</span><span>ចុចរូប <b>Share</b> ${shareSvg} នៅជ្រុងខាងលើ (ជាប់អាសយដ្ឋានវេបសាយ)</span></div>
+      <div class="install-step"><span class="install-step-num">2</span><span>អូសចុះក្រោម រួចចុច <b>➕ Add to Home Screen</b></span></div>
+      <div class="install-step"><span class="install-step-num">3</span><span>ចុច <b>Add</b> នៅខាងលើស្តាំ — កម្មវិធីនឹងលោតលើអេក្រង់ដើមភ្លាម!</span></div>
+    ` : (state.lang === 'zh' ? `
+      <div class="install-step"><span class="install-step-num">1</span><span>点击地址栏旁的 <b>分享按钮</b> ${shareSvg}</span></div>
+      <div class="install-step"><span class="install-step-num">2</span><span>下滑并点击 <b>➕ 添加到主屏幕</b></span></div>
+      <div class="install-step"><span class="install-step-num">3</span><span>点击右上角 <b>添加</b> 即可完成安装！</span></div>
+    ` : `
+      <div class="install-step"><span class="install-step-num">1</span><span>Tap the <b>Share</b> icon ${shareSvg} next to the address bar at top</span></div>
+      <div class="install-step"><span class="install-step-num">2</span><span>Scroll down and tap <b>➕ Add to Home Screen</b></span></div>
+      <div class="install-step"><span class="install-step-num">3</span><span>Tap <b>Add</b> at top-right — File Hub appears on your Home Screen!</span></div>
     `);
   } else if (dev.isIOS) {
     stepsHtml = state.lang === 'km' ? `
@@ -1753,7 +1768,8 @@ async function triggerInstallApp() {
   openSheet(`
     <h3 class="sheet-title">📲 ${escapeHtml(t('install_title'))}</h3>
     <div class="install-guide-card">${stepsHtml}</div>
-    ${(dev.isInApp || dev.isIOSNonSafari) ? `<button class="sheet-btn" id="btn-copy-app-url" type="button">📋 <span>Copy App Link</span></button>` : ''}
+    ${dev.isInApp ? `<button class="sheet-btn" id="btn-copy-app-url" type="button">📋 <span>Copy App Link</span></button>` : ''}
+    <button class="sheet-btn" id="btn-close-inst-guide" type="button" style="justify-content:center;font-weight:700;">OK</button>
     ${footerArrow}
   `, (root) => {
     const cp = root.querySelector('#btn-copy-app-url');
@@ -1768,6 +1784,8 @@ async function triggerInstallApp() {
         closeSheet();
       });
     }
+    const okB = root.querySelector('#btn-close-inst-guide');
+    if (okB) okB.addEventListener('click', closeSheet);
   });
 }
 
@@ -2236,7 +2254,7 @@ function init() {
     navigator.serviceWorker.addEventListener('controllerchange', () => {
       if (!reloaded) { reloaded = true; window.location.reload(); }
     });
-    navigator.serviceWorker.register('./sw.js?v=13').then((reg) => {
+    navigator.serviceWorker.register('./sw.js?v=14').then((reg) => {
       try { reg.update(); } catch (_) { }
     }).catch(() => { });
   }
