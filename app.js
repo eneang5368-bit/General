@@ -1186,7 +1186,7 @@ async function notifyVaultChanged(activityEv = null) {
   state.lastVaultUpdated = nowSec;
   try {
     await fbPatch('/general/image_tabs/file_vault__dot__json.json', patch);
-    await fbPatch('/general/metadata.json', { last_updated: new Date().toISOString(), by: state.user.username });
+    await fbPatch('/general/metadata.json', { last_updated: nowSec, updated_by: state.user.username });
   } catch (_) { }
 }
 
@@ -1998,7 +1998,7 @@ function init() {
     navigator.serviceWorker.addEventListener('controllerchange', () => {
       if (!reloaded) { reloaded = true; window.location.reload(); }
     });
-    navigator.serviceWorker.register('./sw.js?v=7').then((reg) => {
+    navigator.serviceWorker.register('./sw.js?v=8').then((reg) => {
       try { reg.update(); } catch (_) { }
     }).catch(() => { });
   }
