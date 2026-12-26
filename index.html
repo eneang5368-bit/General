@@ -11,7 +11,7 @@
   <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
   <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png" />
   <title>File Hub — General 2026</title>
-  <link rel="stylesheet" href="./styles.css?v=16" />
+  <link rel="stylesheet" href="./styles.css?v=17" />
 </head>
 <body>
   <!-- LOGIN SCREEN -->
@@ -68,7 +68,7 @@
         <div id="login-error" class="login-error hidden"></div>
         <button type="submit" id="btn-login" class="btn-primary-login">Sign In</button>
       </form>
-      <div class="login-foot" id="login-foot">Synced live with PC File Hub &amp; Google Drive Cloud Pool · v16</div>
+      <div class="login-foot" id="login-foot">Synced live with PC File Hub &amp; Google Drive Cloud Pool · v17</div>
     </div>
   </section>
 
@@ -289,9 +289,22 @@
     </div>
   </div>
 
+  <!-- GLOBAL FLOATING DOWNLOAD PROGRESS PILL (Visible over Files & Fullscreen Viewer) -->
+  <div id="dl-progress-pill" class="dl-progress-pill hidden" role="status" aria-live="polite">
+    <div class="dl-row">
+      <span id="dl-label" class="dl-label">⬇️ Downloading...</span>
+      <span id="dl-pct" class="dl-pct">0%</span>
+    </div>
+    <div class="dl-track"><div id="dl-fill" class="dl-fill"></div></div>
+    <div id="dl-sub-row" class="dl-sub-row">
+      <span id="dl-bytes" class="dl-bytes"></span>
+      <button id="dl-tap-save" class="dl-tap-save hidden" type="button">💾 Save Now</button>
+    </div>
+  </div>
+
   <!-- TOAST -->
   <div id="toast" class="toast hidden"></div>
 
-  <script src="./app.js?v=16"></script>
+  <script src="./app.js?v=17"></script>
 </body>
 </html>

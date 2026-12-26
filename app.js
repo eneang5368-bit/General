@@ -1279,22 +1279,45 @@ async function renderCurrentViewerItem() {
   const file = state.viewerItems[state.viewerIndex];
   if (!file) return;
   cleanupViewerBlob();
+  const viewerReqId = (state._viewerReqSeq = (state._viewerReqSeq || 0) + 1);
   const stage = $('mv-stage');
   const saveBtn = $('mv-save-phone');
-  if (saveBtn) saveBtn.disabled = true;
+  if (saveBtn) {
+    saveBtn.disabled = true;
+    saveBtn.classList.remove('saved');
+    saveBtn.textContent = `💾 ${t('save_phone')}`;
+  }
   $('mv-title').textContent = file.name;
   $('mv-meta').textContent = `${file.ext} · ${fmtSize(file.size)}`;
-  stage.innerHTML = `<div class="mv-loader"><div class="spinner"></div><div>Loading...</div></div>`;
+  stage.innerHTML = `
+    <div class="mv-loader">
+      <div class="spinner"></div>
+      <div id="mv-load-lbl">Loading 0%</div>
+      <div class="mv-prog-wrap">
+        <div class="mv-prog-track"><div id="mv-prog-fill" class="mv-prog-fill"></div></div>
+        <div id="mv-prog-txt" class="mv-prog-txt">${file.size ? `0 B / ${escapeHtml(fmtSize(file.size))}` : ''}</div>
+      </div>
+    </div>
+  `;
+
+  const updateStageProg = (pct, loaded, total) => {
+    if (viewerReqId !== state._viewerReqSeq) return;
+    const lbl = $('mv-load-lbl');
+    const fill = $('mv-prog-fill');
+    const txt = $('mv-prog-txt');
+    if (lbl) lbl.textContent = `Loading ${pct}%`;
+    if (fill) fill.style.width = `${pct}%`;
+    if (txt) txt.textContent = total > 0 ? `${fmtSize(loaded)} / ${fmtSize(total)}` : fmtSize(loaded);
+  };
 
   const acc = getActiveAccount();
   if (!acc) return;
 
   try {
     if (IMAGE_EXTS.has(file.ext)) {
-      const r = await gdFetch(acc, `${GD_FILES_URL}/${file.id}?alt=media`);
-      if (!r.ok) throw new Error(`HTTP ${r.status}`);
       const mime = mimeForExt(file.ext, 'image/jpeg');
-      const blob = new Blob([await r.arrayBuffer()], { type: mime });
+      const blob = await gdDownloadBlobWithProgress(acc, file, mime, updateStageProg);
+      if (viewerReqId !== state._viewerReqSeq) return;
       const url = URL.createObjectURL(blob);
       state.activeBlobUrl = url;
       state.activeBlob = blob;
@@ -1307,10 +1330,9 @@ async function renderCurrentViewerItem() {
       if (bgAud && !bgAud.paused) {
         try { bgAud.pause(); updateMiniAudioPlayBtn(); } catch (_) { }
       }
-      const r = await gdFetch(acc, `${GD_FILES_URL}/${file.id}?alt=media`);
-      if (!r.ok) throw new Error(`HTTP ${r.status}`);
       const mime = mimeForExt(file.ext, 'video/mp4');
-      const blob = new Blob([await r.arrayBuffer()], { type: mime });
+      const blob = await gdDownloadBlobWithProgress(acc, file, mime, updateStageProg);
+      if (viewerReqId !== state._viewerReqSeq) return;
       const url = URL.createObjectURL(blob);
       state.activeBlobUrl = url;
       state.activeBlob = blob;
@@ -1324,11 +1346,10 @@ async function renderCurrentViewerItem() {
         vEl.play().catch(() => { });
       }
     } else if (AUDIO_EXTS.has(file.ext)) {
-      const r = await gdFetch(acc, `${GD_FILES_URL}/${file.id}?alt=media`);
-      if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      const buf = await r.arrayBuffer();
       const mime = mimeForExt(file.ext, 'audio/mpeg');
-      const blob = new Blob([buf], { type: mime });
+      const blob = await gdDownloadBlobWithProgress(acc, file, mime, updateStageProg);
+      if (viewerReqId !== state._viewerReqSeq) return;
+      const buf = await blob.arrayBuffer();
       const url = URL.createObjectURL(blob);
       state.activeBlobUrl = url;
       state.activeBlob = blob;
@@ -1362,6 +1383,7 @@ async function renderCurrentViewerItem() {
       $('mv-card-dl').addEventListener('click', () => downloadOrShareFile(file, false));
     }
   } catch (err) {
+    if (viewerReqId !== state._viewerReqSeq) return;
     if (saveBtn) saveBtn.disabled = false;
     stage.innerHTML = `
       <div class="mv-file-card">
@@ -1373,6 +1395,88 @@ async function renderCurrentViewerItem() {
     `;
     $('mv-card-dl').addEventListener('click', () => downloadOrShareFile(file, false));
   }
+}
+
+/* ================= LIVE DOWNLOAD PROGRESS ENGINE ================= */
+let _dlHideTimer = null;
+
+function showDownloadProgress(label, pct, bytesText = '', status = 'progress', tapSaveCb = null) {
+  const pill = $('dl-progress-pill');
+  if (!pill) return;
+  clearTimeout(_dlHideTimer);
+  pill.classList.remove('hidden', 'done', 'error');
+  if (status === 'done') pill.classList.add('done');
+  if (status === 'error') pill.classList.add('error');
+  const clamped = Math.max(0, Math.min(100, Math.round(Number(pct) || 0)));
+  $('dl-label').textContent = label;
+  $('dl-pct').textContent = status === 'error' ? 'Failed' : `${clamped}%`;
+  $('dl-fill').style.width = `${clamped}%`;
+  $('dl-bytes').textContent = bytesText || '';
+  const tapBtn = $('dl-tap-save');
+  if (tapBtn) {
+    if (typeof tapSaveCb === 'function') {
+      tapBtn.classList.remove('hidden');
+      tapBtn.onclick = () => { tapSaveCb(); };
+    } else {
+      tapBtn.classList.add('hidden');
+      tapBtn.onclick = null;
+    }
+  }
+  if (status === 'done' && !tapSaveCb) {
+    _dlHideTimer = setTimeout(() => pill.classList.add('hidden'), 2600);
+  } else if (status === 'error') {
+    _dlHideTimer = setTimeout(() => pill.classList.add('hidden'), 3500);
+  }
+}
+
+function hideDownloadProgress() {
+  clearTimeout(_dlHideTimer);
+  if ($('dl-progress-pill')) $('dl-progress-pill').classList.add('hidden');
+}
+
+function flashViewerSaveDone() {
+  const saveBtn = $('mv-save-phone');
+  if (!saveBtn) return;
+  saveBtn.classList.add('saved');
+  saveBtn.textContent = '✅ Saved!';
+  clearTimeout(flashViewerSaveDone._t);
+  flashViewerSaveDone._t = setTimeout(() => {
+    saveBtn.classList.remove('saved');
+    saveBtn.textContent = `💾 ${t('save_phone')}`;
+  }, 2400);
+}
+
+async function gdDownloadBlobWithProgress(acc, file, mime, onProgress) {
+  const r = await gdFetch(acc, `${GD_FILES_URL}/${file.id}?alt=media`);
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  const headerLen = Number(r.headers.get('Content-Length') || 0);
+  const total = headerLen > 0 ? headerLen : Math.max(0, Number(file.size || 0));
+
+  if (r.body && typeof r.body.getReader === 'function') {
+    const reader = r.body.getReader();
+    const chunks = [];
+    let loaded = 0;
+    let lastEmit = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        chunks.push(value);
+        loaded += value.byteLength;
+        const now = performance.now();
+        if (onProgress && (now - lastEmit >= 75 || (total > 0 && loaded >= total))) {
+          lastEmit = now;
+          const pct = total > 0 ? Math.min(99, Math.round((loaded / total) * 100)) : Math.min(95, Math.round(loaded / 40960));
+          onProgress(pct, loaded, total);
+        }
+      }
+    }
+    if (onProgress) onProgress(100, loaded, Math.max(total, loaded));
+    return new Blob(chunks, { type: mime });
+  }
+  const buf = await r.arrayBuffer();
+  if (onProgress) onProgress(100, buf.byteLength, buf.byteLength);
+  return new Blob([buf], { type: mime });
 }
 
 function triggerBlobDownload(blob, filename) {
@@ -1391,48 +1495,71 @@ async function downloadOrShareFile(file, preferShare = false) {
   const safeName = phoneSafeFilename(file.name, file.ext);
   const mime = mimeForExt(file.ext, file.mimeType || 'application/octet-stream');
   const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const saveBtn = $('mv-save-phone');
 
-  // FAST PATH: Reuse already-loaded blob synchronously inside tap gesture so iOS Share -> "Save Image / Save Video" NEVER expires!
-  if (state.activeBlob && state.activeBlobFile && state.activeBlobFile.id === file.id) {
-    const blob = state.activeBlob;
-    if ((preferShare || isIOS) && navigator.share && navigator.canShare) {
+  const deliverBlob = async (blob, allowShare) => {
+    const szStr = fmtSize(blob.size || file.size || 0);
+    if (allowShare && navigator.share && navigator.canShare) {
       try {
         const fObj = new File([blob], safeName, { type: mime });
         if (navigator.canShare({ files: [fObj] })) {
           await navigator.share({ files: [fObj], title: safeName });
-          return;
+          showDownloadProgress(`✅ Saved: ${safeName}`, 100, `${szStr} · Ready`, 'done');
+          flashViewerSaveDone();
+          return 'shared';
         }
       } catch (e) {
-        if (e && e.name === 'AbortError') return;
+        if (e && e.name === 'AbortError') {
+          hideDownloadProgress();
+          return 'cancelled';
+        }
+        // iOS gesture timeout after long download: let user tap 1-click "💾 Save Now" without re-downloading!
+        if (isIOS && e && (e.name === 'NotAllowedError' || /gesture|activation/i.test(String(e.message || '')))) {
+          showDownloadProgress(`✅ Ready: ${safeName}`, 100, `${szStr} · Tap Save Now`, 'done', () => {
+            deliverBlob(blob, true);
+          });
+          return 'needs_tap';
+        }
       }
     }
     triggerBlobDownload(blob, safeName);
-    toast(`✅ Saved ${safeName}`);
+    showDownloadProgress(`✅ Saved: ${safeName}`, 100, `${szStr} · Saved to Phone`, 'done');
+    flashViewerSaveDone();
+    return 'downloaded';
+  };
+
+  // FAST PATH: Reuse already-loaded blob synchronously inside tap gesture so iOS Share -> "Save Image / Save Video" NEVER expires!
+  if (state.activeBlob && state.activeBlobFile && state.activeBlobFile.id === file.id) {
+    await deliverBlob(state.activeBlob, preferShare || isIOS);
     return;
   }
 
   const acc = getActiveAccount();
   if (!acc) return;
-  toast(`Downloading ${safeName}...`, 4000);
+  showDownloadProgress(`⬇️ ${safeName}`, 2, file.size ? `0 B / ${fmtSize(file.size)}` : 'Starting...', 'progress');
+  if (saveBtn) {
+    saveBtn.disabled = true;
+    saveBtn.textContent = '⬇ 0%...';
+  }
   try {
-    const r = await gdFetch(acc, `${GD_FILES_URL}/${file.id}?alt=media`);
-    if (!r.ok) throw new Error(`HTTP ${r.status}`);
-    const blob = new Blob([await r.arrayBuffer()], { type: mime });
-    if ((preferShare || isIOS) && navigator.share && navigator.canShare) {
-      try {
-        const fObj = new File([blob], safeName, { type: mime });
-        if (navigator.canShare({ files: [fObj] })) {
-          await navigator.share({ files: [fObj], title: safeName });
-          return;
-        }
-      } catch (e) {
-        if (e && e.name === 'AbortError') return;
-      }
+    const blob = await gdDownloadBlobWithProgress(acc, file, mime, (pct, loaded, total) => {
+      const bTxt = total > 0 ? `${fmtSize(loaded)} / ${fmtSize(total)}` : fmtSize(loaded);
+      showDownloadProgress(`⬇️ ${safeName}`, pct, bTxt, 'progress');
+      if (saveBtn) saveBtn.textContent = `⬇ ${pct}%`;
+    });
+    if (saveBtn) saveBtn.disabled = false;
+    // Cache blob so re-tapping Save is instant
+    if (state.viewerItems[state.viewerIndex] && state.viewerItems[state.viewerIndex].id === file.id) {
+      state.activeBlob = blob;
+      state.activeBlobFile = file;
     }
-    triggerBlobDownload(blob, safeName);
-    toast(`✅ Saved ${safeName}`);
+    await deliverBlob(blob, preferShare || isIOS);
   } catch (err) {
-    toast(`Error: ${err.message}`);
+    if (saveBtn) {
+      saveBtn.disabled = false;
+      saveBtn.textContent = `💾 ${t('save_phone')}`;
+    }
+    showDownloadProgress(`⚠️ ${safeName}`, 0, err.message, 'error');
   }
 }
 
@@ -2441,7 +2568,7 @@ function init() {
     navigator.serviceWorker.addEventListener('controllerchange', () => {
       if (!reloaded) { reloaded = true; window.location.reload(); }
     });
-    navigator.serviceWorker.register('./sw.js?v=16').then((reg) => {
+    navigator.serviceWorker.register('./sw.js?v=17').then((reg) => {
       try { reg.update(); } catch (_) { }
     }).catch(() => { });
   }
