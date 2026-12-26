@@ -4,7 +4,7 @@
    Zero secrets bundled; authenticates live against /general/users.json.
    ========================================================================== */
 
-const PWA_APP_VERSION = 30;
+const PWA_APP_VERSION = 31;
 const FB_BASE = 'https://lokbdey-939bc-default-rtdb.asia-southeast1.firebasedatabase.app';
 const GD_TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const GD_FILES_URL = 'https://www.googleapis.com/drive/v3/files';
@@ -376,6 +376,14 @@ async function loadUserAvatar(userObj) {
   if (!rawAv || rawAv.length <= 4) return null;
   const filePart = rawAv.replace(/\\/g, '/').split('/').pop() || '';
   if (!filePart) return null;
+  const lsKey = `fh_av_${keyL}_${filePart}`;
+  try {
+    const cachedUrl = localStorage.getItem(lsKey);
+    if (cachedUrl && cachedUrl.startsWith('data:image/')) {
+      state.avatarCache[keyL] = cachedUrl;
+      return cachedUrl;
+    }
+  } catch (_) { }
   const safeBase = filePart.replace(/[^a-zA-Z0-9]/g, '_');
   const candidates = [safeBase, `avatars_${safeBase}`];
   for (const ck of candidates) {
@@ -386,11 +394,76 @@ async function loadUserAvatar(userObj) {
         const mime = ext === 'png' ? 'image/png' : (ext === 'webp' ? 'image/webp' : 'image/jpeg');
         const url = `data:${mime};base64,${res.data}`;
         state.avatarCache[keyL] = url;
+        if (url.length <= 90000) {
+          try { localStorage.setItem(lsKey, url); } catch (_) { }
+        }
         return url;
       }
     } catch (_) { }
   }
   return null;
+}
+
+/* ================= 0ms INSTANT BOOT SNAPSHOT (Telegram-speed cold launch!) ================= */
+function saveBootSnapshot() {
+  try {
+    if (!state.user || state.folderStack.length !== 1) return;
+    const snap = {
+      v: 1,
+      ts: Date.now(),
+      user: { username: state.user.username, role: state.user.role, avatar: state.user.avatar || '', permissions: state.user.permissions || {} },
+      users: (state.users || []).map((u) => ({ username: u.username, role: u.role, avatar: u.avatar || '', blocked: Boolean(u.blocked) })),
+      activeAccId: state.activeAccId,
+      poolTotal: state.accounts.length,
+      folderStack: state.folderStack.slice(0, 1),
+      folders: (state.folders || []).slice(0, 80),
+      files: (state.files || []).slice(0, 120),
+    };
+    localStorage.setItem('fh_boot_snap_v1', JSON.stringify(snap));
+  } catch (_) { }
+}
+
+function tryInstantBootFromSnapshot() {
+  try {
+    const saved = JSON.parse(localStorage.getItem('fh_saved_user') || 'null');
+    const snap = JSON.parse(localStorage.getItem('fh_boot_snap_v1') || 'null');
+    if (!saved || !saved.username || !snap || !snap.user) return false;
+    if (String(snap.user.username || '').toLowerCase() !== String(saved.username || '').toLowerCase()) return false;
+    state.user = snap.user;
+    state.users = Array.isArray(snap.users) ? snap.users : [snap.user];
+    state.activeAccId = snap.activeAccId || '';
+    state.folderStack = Array.isArray(snap.folderStack) && snap.folderStack.length ? snap.folderStack : [];
+    state.folders = Array.isArray(snap.folders) ? snap.folders : [];
+    state.files = Array.isArray(snap.files) ? snap.files : [];
+
+    // Paint app immediately in 0ms!
+    $('login-screen').classList.add('hidden');
+    $('app-shell').classList.remove('hidden');
+    $('btn-profile-avatar').classList.toggle('admin', isAdmin());
+    $('header-avatar-fallback').textContent = (state.user.username[0] || 'U').toUpperCase();
+    if (snap.poolTotal > 1) $('pool-pill-text').textContent = `Cloud Pool ${snap.poolTotal}/${snap.poolTotal}`;
+
+    // Hydrate cached avatar synchronously from localStorage
+    const rawAv = String(state.user.avatar || '').trim();
+    const fp = rawAv.replace(/\\/g, '/').split('/').pop() || '';
+    const cachedAv = fp ? localStorage.getItem(`fh_av_${state.user.username.toLowerCase()}_${fp}`) : null;
+    if (cachedAv) {
+      state.avatarCache[state.user.username.toLowerCase()] = cachedAv;
+      $('header-avatar-img').src = cachedAv;
+      $('header-avatar-img').classList.remove('hidden');
+      $('header-avatar-fallback').classList.add('hidden');
+    }
+
+    if (state.folders.length || state.files.length) {
+      $('files-status').classList.add('hidden');
+      renderBreadcrumb();
+      state.lastGridSig = makeFolderListSig(state.folders, state.files);
+      renderFilesGrid();
+    }
+    return true;
+  } catch (_) {
+    return false;
+  }
 }
 
 /* ================= AUTH & PERMISSIONS ================= */
@@ -808,6 +881,7 @@ async function loadCurrentFolder(showLoader = true) {
         state.lastGridSig = newSig;
         renderFilesGrid();
       }
+      if (state.folderStack.length === 1) saveBootSnapshot();
       return;
     } catch (err) {
       lastErr = err;
@@ -2248,6 +2322,7 @@ function openProfileSheet() {
     root.querySelector('#btn-logout').addEventListener('click', () => {
       stopMiniAudioBar();
       localStorage.removeItem('fh_saved_user');
+      localStorage.removeItem('fh_boot_snap_v1');
       clearInterval(state.chatPollTimer);
       state.user = null;
       closeSheet();
@@ -2777,7 +2852,7 @@ async function preloadLoginAccounts() {
   } catch (_) { }
 }
 
-async function enterApp(userObj, allUsers) {
+async function enterApp(userObj, allUsers, isSilentRefresh = false) {
   state.user = userObj;
   state.users = allUsers;
   localStorage.setItem('fh_saved_user', JSON.stringify({ username: userObj.username, storedHash: String(userObj.password || '') }));
@@ -2789,7 +2864,7 @@ async function enterApp(userObj, allUsers) {
   avBtn.classList.toggle('admin', isAdmin());
   $('header-avatar-fallback').textContent = (userObj.username[0] || 'U').toUpperCase();
 
-  // Load avatars for header + team asynchronously
+  // Load avatars for header + team asynchronously (0ms from localStorage cache!)
   Promise.all(allUsers.map((u) => loadUserAvatar(u))).then(() => {
     const myAv = state.avatarCache[userObj.username.toLowerCase()];
     if (myAv) {
@@ -2801,10 +2876,16 @@ async function enterApp(userObj, allUsers) {
     renderChatRooms();
   });
 
-  await refreshCloudPoolMeta(false);
-  await loadCurrentFolder(true);
-  await syncChatMeta();
+  // Run Cloud Pool meta + Chat sync in PARALLEL for maximum speed!
+  const hadGrid = Boolean(isSilentRefresh && $('files-grid') && $('files-grid').childElementCount > 0);
+  const [poolRes] = await Promise.all([
+    refreshCloudPoolMeta(hadGrid),
+    syncChatMeta().catch(() => { }),
+  ]);
+  void poolRes;
+  await loadCurrentFolder(!hadGrid);
   renderTeamList();
+  saveBootSnapshot();
   startLivePolling();
 }
 
@@ -2829,11 +2910,30 @@ async function handleLogin(username, password, silent = false, isStoredHashToken
       }
     }
     if (!cand || !okPw) {
-      if (!silent) { errEl.textContent = t('bad_login'); errEl.classList.remove('hidden'); }
+      if (silent) {
+        // Saved session invalidated on Admin PC -> return cleanly to Login
+        localStorage.removeItem('fh_saved_user');
+        localStorage.removeItem('fh_boot_snap_v1');
+        $('app-shell').classList.add('hidden');
+        $('login-screen').classList.remove('hidden');
+        preloadLoginAccounts();
+      } else {
+        errEl.textContent = t('bad_login');
+        errEl.classList.remove('hidden');
+      }
       return false;
     }
     if (cand.blocked) {
-      if (!silent) { errEl.textContent = t('blocked_login'); errEl.classList.remove('hidden'); }
+      if (silent) {
+        localStorage.removeItem('fh_saved_user');
+        localStorage.removeItem('fh_boot_snap_v1');
+        $('app-shell').classList.add('hidden');
+        $('login-screen').classList.remove('hidden');
+        preloadLoginAccounts();
+      } else {
+        errEl.textContent = t('blocked_login');
+        errEl.classList.remove('hidden');
+      }
       return false;
     }
     const isAdm = cand.role === 'Admin';
@@ -2842,7 +2942,7 @@ async function handleLogin(username, password, silent = false, isStoredHashToken
       if (!silent) { errEl.textContent = t('no_vault_perm'); errEl.classList.remove('hidden'); }
       return false;
     }
-    await enterApp(cand, arr);
+    await enterApp(cand, arr, silent);
     return true;
   } catch (err) {
     if (!silent) { errEl.textContent = `Connection error: ${err.message}`; errEl.classList.remove('hidden'); }
@@ -2862,7 +2962,7 @@ function init() {
     navigator.serviceWorker.addEventListener('controllerchange', () => {
       if (!reloaded) { reloaded = true; window.location.reload(); }
     });
-    navigator.serviceWorker.register('./sw.js?v=30').then((reg) => {
+    navigator.serviceWorker.register('./sw.js?v=31').then((reg) => {
       try { reg.update(); } catch (_) { }
     }).catch(() => { });
   }
@@ -3201,15 +3301,19 @@ function init() {
     }
   });
 
-  // Load avatar picker chips on login screen + auto-restore saved session
-  preloadLoginAccounts();
+  // 0ms Instant Native Boot if returning user has snapshot, then silently verify & refresh in background!
+  let booted = false;
   try {
     const saved = JSON.parse(localStorage.getItem('fh_saved_user') || 'null');
     if (saved && saved.username) {
+      booted = tryInstantBootFromSnapshot();
       const tok = saved.storedHash !== undefined ? saved.storedHash : saved.password;
       handleLogin(saved.username, tok || '', true, true);
     }
   } catch (_) { }
+  if (!booted) {
+    preloadLoginAccounts();
+  }
 }
 
 document.addEventListener('DOMContentLoaded', init);

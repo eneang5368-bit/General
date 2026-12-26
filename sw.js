@@ -1,4 +1,4 @@
-const CACHE_NAME = 'filehub-pwa-v30';
+const CACHE_NAME = 'filehub-pwa-v31';
 
 self.addEventListener('install', (e) => {
   self.skipWaiting();
@@ -7,7 +7,7 @@ self.addEventListener('install', (e) => {
 self.addEventListener('activate', (e) => {
   e.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
@@ -22,16 +22,41 @@ self.addEventListener('fetch', (e) => {
   ) {
     return;
   }
-  // Always network-first using URL string (100% iOS Safari & Android Chrome safe!)
-  e.respondWith(
-    fetch(e.request.url, { cache: 'no-cache' })
-      .then((resp) => {
-        if (resp && resp.ok && url.origin === self.location.origin) {
-          const clone = resp.clone();
-          caches.open(CACHE_NAME).then((c) => c.put(e.request, clone)).catch(() => {});
-        }
-        return resp;
+
+  // Versioned static assets (?v=N, icons, manifest) -> 0ms CACHE-FIRST for instant native launch!
+  const isVersionedAsset = url.origin === self.location.origin && (
+    url.searchParams.has('v') ||
+    /\.(png|jpg|jpeg|webp|svg|ico|json)$/i.test(url.pathname)
+  );
+  if (isVersionedAsset) {
+    e.respondWith(
+      caches.match(e.request).then((cached) => {
+        if (cached) return cached;
+        return fetch(e.request.url, { cache: 'no-cache' }).then((resp) => {
+          if (resp && resp.ok) {
+            const clone = resp.clone();
+            caches.open(CACHE_NAME).then((c) => c.put(e.request, clone)).catch(() => {});
+          }
+          return resp;
+        });
       })
-      .catch(() => caches.match(e.request))
+    );
+    return;
+  }
+
+  // HTML shell -> STALE-WHILE-REVALIDATE (0ms instant cold start + silent background update!)
+  e.respondWith(
+    caches.match(e.request).then((cached) => {
+      const netPromise = fetch(e.request.url, { cache: 'no-cache' })
+        .then((resp) => {
+          if (resp && resp.ok && url.origin === self.location.origin) {
+            const clone = resp.clone();
+            caches.open(CACHE_NAME).then((c) => c.put(e.request, clone)).catch(() => {});
+          }
+          return resp;
+        })
+        .catch(() => cached);
+      return cached || netPromise;
+    })
   );
 });
