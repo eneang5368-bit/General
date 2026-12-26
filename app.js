@@ -11,11 +11,11 @@ const GD_UPLOAD_URL = 'https://www.googleapis.com/upload/drive/v3/files';
 const GD_ABOUT_URL = 'https://www.googleapis.com/drive/v3/about';
 const GD_FOLDER_MIME = 'application/vnd.google-apps.folder';
 
-const IMAGE_EXTS = new Set(['PNG','JPG','JPEG','JFIF','JPE','WEBP','BMP','GIF','TIF','TIFF','ICO','SVG','AVIF','HEIC','HEIF']);
-const VIDEO_EXTS = new Set(['MP4','MOV','AVI','MKV','WEBM','WMV','M4V','FLV','3GP','MPG','MPEG']);
-const AUDIO_EXTS = new Set(['MP3','M4A','AAC','WAV','OGG','FLAC','WMA','OPUS']);
-const DOC_EXTS   = new Set(['PDF','PSD','PSB','AI','CDR','DOC','DOCX','XLS','XLSX','PPT','PPTX','TXT','CSV']);
-const ARCHIVE_EXTS = new Set(['ZIP','RAR','7Z','TAR','GZ','ISO']);
+const IMAGE_EXTS = new Set(['PNG', 'JPG', 'JPEG', 'JFIF', 'JPE', 'WEBP', 'BMP', 'GIF', 'TIF', 'TIFF', 'ICO', 'SVG', 'AVIF', 'HEIC', 'HEIF']);
+const VIDEO_EXTS = new Set(['MP4', 'MOV', 'AVI', 'MKV', 'WEBM', 'WMV', 'M4V', 'FLV', '3GP', 'MPG', 'MPEG']);
+const AUDIO_EXTS = new Set(['MP3', 'M4A', 'AAC', 'WAV', 'OGG', 'FLAC', 'WMA', 'OPUS']);
+const DOC_EXTS = new Set(['PDF', 'PSD', 'PSB', 'AI', 'CDR', 'DOC', 'DOCX', 'XLS', 'XLSX', 'PPT', 'PPTX', 'TXT', 'CSV']);
+const ARCHIVE_EXTS = new Set(['ZIP', 'RAR', '7Z', 'TAR', 'GZ', 'ISO']);
 
 const I18N = {
   en: {
@@ -352,7 +352,7 @@ async function loadUserAvatar(userObj) {
         state.avatarCache[keyL] = url;
         return url;
       }
-    } catch (_) {}
+    } catch (_) { }
   }
   return null;
 }
@@ -374,6 +374,45 @@ function canDelete() {
   if (isAdmin()) return true;
   const perms = state.user.permissions || {};
   return Boolean(perms.file_vault_delete);
+}
+
+function getItemOwner(item, isFolder) {
+  const owners = (state.vault && state.vault.item_owners) || {};
+  const id = item && item.id ? String(item.id).trim() : '';
+  if (id && owners[`gd_${id}`]) return String(owners[`gd_${id}`]).trim();
+  if (item && item.name) {
+    const parts = state.folderStack.slice(1).map((s) => s.name).filter(Boolean);
+    parts.push(item.name);
+    const rel = parts.join('/').toLowerCase();
+    if (rel) {
+      const lanK = `lan_${encodeBase64UrlUtf8(rel)}`;
+      if (owners[lanK]) return String(owners[lanK]).trim();
+    }
+  }
+  const rule = getPrivacyRule(item, isFolder);
+  if (rule && rule.owner) return String(rule.owner).trim();
+  return 'Admin';
+}
+
+function isOwnedByMe(item, isFolder) {
+  if (!state.user) return false;
+  if (isAdmin()) return true;
+  const me = String(state.user.username || '').trim().toLowerCase();
+  if (!me) return false;
+  return getItemOwner(item, isFolder).toLowerCase() === me;
+}
+
+function canRenameItem(item, isFolder) {
+  if (!state.user) return false;
+  if (isAdmin() || canDelete()) return true;
+  if (!canUpload()) return false;
+  return isOwnedByMe(item, isFolder);
+}
+
+function canManagePrivacy(item, isFolder) {
+  if (!state.user) return false;
+  if (isAdmin()) return true;
+  return isOwnedByMe(item, isFolder);
 }
 
 function getPrivacyRule(item, isFolder) {
@@ -555,7 +594,7 @@ async function loadCurrentFolder(showLoader = true) {
           cand.quota_used = Number(qData.storageQuota.usage || 0);
           cand.quota_limit = Number(qData.storageQuota.limit || 0);
         }
-      }).catch(() => {});
+      }).catch(() => { });
 
       const all = Array.isArray(data.files) ? data.files : [];
       state.folders = all.filter((f) => f.mimeType === GD_FOLDER_MIME);
@@ -710,7 +749,7 @@ function captureVideoBlobThumbnail(blob) {
         if (done) return;
         done = true;
         clearTimeout(timer);
-        try { vid.pause(); vid.removeAttribute('src'); vid.load(); } catch (_) {}
+        try { vid.pause(); vid.removeAttribute('src'); vid.load(); } catch (_) { }
         URL.revokeObjectURL(url);
         resolve(res);
       };
@@ -768,7 +807,7 @@ async function resolveFileThumbUrl(file) {
         state.thumbBlobCache.set(file.id, url);
         return url;
       }
-    } catch (_) {}
+    } catch (_) { }
   }
 
   // 3. Freshly uploaded video without Drive thumbnailLink yet -> extract frame 1 via <video>+<canvas>!
@@ -791,7 +830,7 @@ async function resolveFileThumbUrl(file) {
           return thumbUrl;
         }
       }
-    } catch (_) {}
+    } catch (_) { }
   }
 
   // 4. MP3 embedded album art via 640 KB range header!
@@ -808,7 +847,7 @@ async function resolveFileThumbUrl(file) {
           return url;
         }
       }
-    } catch (_) {}
+    } catch (_) { }
   }
 
   state.thumbBlobCache.set(file.id, null);
@@ -1005,7 +1044,7 @@ async function renderCurrentViewerItem() {
       const vEl = $('mv-video-el');
       if (vEl) {
         vEl.load();
-        vEl.play().catch(() => {});
+        vEl.play().catch(() => { });
       }
     } else if (AUDIO_EXTS.has(file.ext)) {
       const r = await gdFetch(acc, `${GD_FILES_URL}/${file.id}?alt=media`);
@@ -1121,6 +1160,20 @@ async function downloadOrShareFile(file, preferShare = false) {
 }
 
 /* ================= UPLOAD & FILE MUTATIONS (AUTO-SYNC TO PC!) ================= */
+async function recordItemOwner(itemName, driveId = '') {
+  if (!state.user || !itemName) return;
+  const owners = Object.assign({}, (state.vault && state.vault.item_owners) || {});
+  if (driveId) owners[`gd_${driveId}`] = state.user.username;
+  const parts = state.folderStack.slice(1).map((s) => s.name).filter(Boolean);
+  parts.push(itemName);
+  const rel = parts.join('/').toLowerCase();
+  if (rel) owners[`lan_${encodeBase64UrlUtf8(rel)}`] = state.user.username;
+  if (state.vault) state.vault.item_owners = owners;
+  try {
+    await fbPatch('/general/image_tabs/file_vault__dot__json.json', { item_owners: owners });
+  } catch (_) {}
+}
+
 async function notifyVaultChanged(activityEv = null) {
   const nowSec = Math.floor(Date.now() / 1000);
   const patch = { gdrive_last_updated_at: nowSec };
@@ -1134,7 +1187,7 @@ async function notifyVaultChanged(activityEv = null) {
   try {
     await fbPatch('/general/image_tabs/file_vault__dot__json.json', patch);
     await fbPatch('/general/metadata.json', { last_updated: new Date().toISOString(), by: state.user.username });
-  } catch (_) {}
+  } catch (_) { }
 }
 
 async function uploadSelectedFiles(fileList) {
@@ -1165,12 +1218,13 @@ async function uploadSelectedFiles(fileList) {
       const token = await ensureAccessToken(acc);
       const meta = { name: f.name, parents: [parentId] };
 
+      let createdId = '';
       if (f.size <= 5 * 1024 * 1024) {
         // Fast single-shot multipart upload
         const form = new FormData();
         form.append('metadata', new Blob([JSON.stringify(meta)], { type: 'application/json' }));
         form.append('file', f);
-        await new Promise((resolve, reject) => {
+        createdId = await new Promise((resolve, reject) => {
           const xhr = new XMLHttpRequest();
           xhr.open('POST', `${GD_UPLOAD_URL}?uploadType=multipart&fields=id,name,size`);
           xhr.setRequestHeader('Authorization', `Bearer ${token}`);
@@ -1181,7 +1235,11 @@ async function uploadSelectedFiles(fileList) {
               fill.style.width = `${p}%`;
             }
           };
-          xhr.onload = () => (xhr.status >= 200 && xhr.status < 300) ? resolve() : reject(new Error(`HTTP ${xhr.status}`));
+          xhr.onload = () => {
+            if (xhr.status >= 200 && xhr.status < 300) {
+              try { resolve(JSON.parse(xhr.responseText || '{}').id || ''); } catch (_) { resolve(''); }
+            } else { reject(new Error(`HTTP ${xhr.status}`)); }
+          };
           xhr.onerror = () => reject(new Error('Network error'));
           xhr.send(form);
         });
@@ -1199,7 +1257,7 @@ async function uploadSelectedFiles(fileList) {
         });
         if (!initResp.ok) throw new Error(`Init HTTP ${initResp.status}`);
         const uploadUri = initResp.headers.get('Location');
-        await new Promise((resolve, reject) => {
+        createdId = await new Promise((resolve, reject) => {
           const xhr = new XMLHttpRequest();
           xhr.open('PUT', uploadUri);
           xhr.setRequestHeader('Content-Type', f.type || 'application/octet-stream');
@@ -1210,7 +1268,11 @@ async function uploadSelectedFiles(fileList) {
               fill.style.width = `${p}%`;
             }
           };
-          xhr.onload = () => (xhr.status >= 200 && xhr.status < 300) ? resolve() : reject(new Error(`HTTP ${xhr.status}`));
+          xhr.onload = () => {
+            if (xhr.status >= 200 && xhr.status < 300) {
+              try { resolve(JSON.parse(xhr.responseText || '{}').id || ''); } catch (_) { resolve(''); }
+            } else { reject(new Error(`HTTP ${xhr.status}`)); }
+          };
           xhr.onerror = () => reject(new Error('Network error'));
           xhr.send(f);
         });
@@ -1219,6 +1281,7 @@ async function uploadSelectedFiles(fileList) {
       uploadedCount++;
       fill.style.width = '100%';
       pctEl.textContent = '100%';
+      await recordItemOwner(f.name, createdId);
       await notifyVaultChanged({
         user: state.user.username,
         action: 'upload',
@@ -1253,6 +1316,9 @@ async function createFolderPrompt() {
       body: JSON.stringify({ name: name.trim(), mimeType: GD_FOLDER_MIME, parents: [parentId] })
     });
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    let newFldId = '';
+    try { newFldId = (await r.json()).id || ''; } catch (_) {}
+    await recordItemOwner(name.trim(), newFldId);
     await notifyVaultChanged({
       user: state.user.username,
       action: 'upload',
@@ -1268,7 +1334,8 @@ async function createFolderPrompt() {
   }
 }
 
-async function renameItem(item) {
+async function renameItem(item, isFolder = false) {
+  if (!canRenameItem(item, isFolder)) { toast('Permission denied'); return; }
   const newName = prompt(t('rename_prompt'), item.name);
   if (!newName || !newName.trim() || newName.trim() === item.name) return;
   const acc = getActiveAccount();
@@ -1314,7 +1381,8 @@ async function deleteItem(item) {
   }
 }
 
-async function setItemPrivacy(item, visibility) {
+async function setItemPrivacy(item, visibility, isFolder = false) {
+  if (!canManagePrivacy(item, isFolder)) { toast('Permission denied'); return; }
   const rules = Object.assign({}, (state.vault && state.vault.privacy_rules) || {});
   const gdKey = `gd_${item.id}`;
   const parts = state.folderStack.slice(1).map((s) => s.name).filter(Boolean);
@@ -1402,25 +1470,28 @@ function openDriveSwitcherSheet() {
 
 function openItemActionsSheet(item, isFolder) {
   const rule = getPrivacyRule(item, isFolder);
+  const allowRen = canRenameItem(item, isFolder);
+  const allowPriv = canManagePrivacy(item, isFolder);
+  const allowDel = canDelete();
   openSheet(`
     <h3 class="sheet-title">${isFolder ? '📁' : '📄'} ${escapeHtml(item.name)}</h3>
-    ${!isFolder ? `<button class="sheet-btn" id="act-dl" type="button">⬇ <span>${escapeHtml(t('download'))}</span></button>` : ''}
+    ${!isFolder ? `<button class="sheet-btn" id="act-dl" type="button">💾 <span>${escapeHtml(t('save_phone'))}</span></button>` : ''}
     ${!isFolder && navigator.share ? `<button class="sheet-btn" id="act-share" type="button">📤 <span>${escapeHtml(t('share'))}</span></button>` : ''}
-    ${canUpload() ? `<button class="sheet-btn" id="act-ren" type="button">✏️ <span>${escapeHtml(t('rename'))}</span></button>` : ''}
-    ${(isAdmin() || canUpload()) ? `
+    ${allowRen ? `<button class="sheet-btn" id="act-ren" type="button">✏️ <span>${escapeHtml(t('rename'))}</span></button>` : ''}
+    ${allowPriv ? `
       <button class="sheet-btn" id="act-priv" type="button">
         🔐 <span>${escapeHtml(t('privacy'))}</span>
         <span class="sheet-btn-sub">${rule ? '🔒 Private' : '🌐 Public'}</span>
       </button>
     ` : ''}
-    ${canDelete() ? `<button class="sheet-btn danger" id="act-del" type="button">🗑️ <span>${escapeHtml(t('delete'))}</span></button>` : ''}
+    ${allowDel ? `<button class="sheet-btn danger" id="act-del" type="button">🗑️ <span>${escapeHtml(t('delete'))}</span></button>` : ''}
   `, (root) => {
     const dl = root.querySelector('#act-dl');
     if (dl) dl.addEventListener('click', () => { closeSheet(); downloadOrShareFile(item, false); });
     const sh = root.querySelector('#act-share');
     if (sh) sh.addEventListener('click', () => { closeSheet(); downloadOrShareFile(item, true); });
     const rn = root.querySelector('#act-ren');
-    if (rn) rn.addEventListener('click', () => { closeSheet(); renameItem(item); });
+    if (rn) rn.addEventListener('click', () => { closeSheet(); renameItem(item, isFolder); });
     const pv = root.querySelector('#act-priv');
     if (pv) pv.addEventListener('click', () => {
       closeSheet();
@@ -1429,8 +1500,8 @@ function openItemActionsSheet(item, isFolder) {
         <button class="sheet-btn ${!rule ? 'active-row' : ''}" id="p-pub" type="button">${escapeHtml(t('vis_public'))}</button>
         <button class="sheet-btn ${rule ? 'active-row' : ''}" id="p-pri" type="button">${escapeHtml(t('vis_private'))}</button>
       `, (r2) => {
-        r2.querySelector('#p-pub').addEventListener('click', () => { closeSheet(); setItemPrivacy(item, 'public'); });
-        r2.querySelector('#p-pri').addEventListener('click', () => { closeSheet(); setItemPrivacy(item, 'private'); });
+        r2.querySelector('#p-pub').addEventListener('click', () => { closeSheet(); setItemPrivacy(item, 'public', isFolder); });
+        r2.querySelector('#p-pri').addEventListener('click', () => { closeSheet(); setItemPrivacy(item, 'private', isFolder); });
       });
     });
     const del = root.querySelector('#act-del');
@@ -1518,7 +1589,7 @@ async function syncChatMeta() {
     if (state.activeTab === 'chat' && !state.chatActiveRoomId) {
       renderChatRooms();
     }
-  } catch (_) {}
+  } catch (_) { }
 }
 
 function getAllVisibleChatRooms() {
@@ -1628,7 +1699,7 @@ async function refreshActiveChatMessages(scrollBottom = false) {
         const mime = md.ext.toLowerCase() === 'png' ? 'image/png' : 'image/jpeg';
         slot.innerHTML = `<img class="msg-img" src="data:${mime};base64,${md.b64}" alt="" />`;
       }
-    } catch (_) {}
+    } catch (_) { }
   });
 
   if (scrollBottom) box.scrollTop = box.scrollHeight;
@@ -1719,7 +1790,7 @@ function startLivePolling() {
           await refreshActiveChatMessages(true);
         }
       }
-    } catch (_) {}
+    } catch (_) { }
     try {
       const lu = await fbGet('/general/image_tabs/file_vault__dot__json/gdrive_last_updated_at.json');
       const lnum = Number(lu || 0);
@@ -1730,7 +1801,7 @@ function startLivePolling() {
           await loadCurrentFolder(false);
         }
       }
-    } catch (_) {}
+    } catch (_) { }
   }, 6000);
 }
 
@@ -1839,7 +1910,7 @@ async function preloadLoginAccounts() {
       selectAccount(ordered[0], false);
     }
     Promise.all(ordered.map((u) => loadUserAvatar(u))).then(renderPills);
-  } catch (_) {}
+  } catch (_) { }
 }
 
 async function enterApp(userObj, allUsers) {
@@ -1927,9 +1998,9 @@ function init() {
     navigator.serviceWorker.addEventListener('controllerchange', () => {
       if (!reloaded) { reloaded = true; window.location.reload(); }
     });
-    navigator.serviceWorker.register('./sw.js?v=6').then((reg) => {
-      try { reg.update(); } catch (_) {}
-    }).catch(() => {});
+    navigator.serviceWorker.register('./sw.js?v=7').then((reg) => {
+      try { reg.update(); } catch (_) { }
+    }).catch(() => { });
   }
 
   document.querySelectorAll('.lang-btn').forEach((b) => {
@@ -2068,7 +2139,7 @@ function init() {
       const tok = saved.storedHash !== undefined ? saved.storedHash : saved.password;
       handleLogin(saved.username, tok || '', true, true);
     }
-  } catch (_) {}
+  } catch (_) { }
 }
 
 document.addEventListener('DOMContentLoaded', init);
