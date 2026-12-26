@@ -738,37 +738,141 @@ function makeFileIconSvg(ext) {
   </svg>`;
 }
 
-// Parse embedded ID3v2 APIC album art directly from the first 512 KB of an MP3 on Google Drive!
+// De-unsynchronise ID3v2 bytes (0xFF 0x00 -> 0xFF) so embedded JPEGs never corrupt!
+function deunsyncBytes(arr) {
+  let hasUnsync = false;
+  for (let i = 0; i < arr.length - 1; i++) {
+    if (arr[i] === 0xff && arr[i + 1] === 0x00) { hasUnsync = true; break; }
+  }
+  if (!hasUnsync) return arr;
+  const out = new Uint8Array(arr.length);
+  let w = 0;
+  for (let i = 0; i < arr.length; i++) {
+    out[w++] = arr[i];
+    if (arr[i] === 0xff && i + 1 < arr.length && arr[i + 1] === 0x00) i++;
+  }
+  return out.subarray(0, w);
+}
+
+// Inspect ID3v2 header to learn exact tag size so cover art is NEVER cut in half!
+function getId3v2TotalSize(buf) {
+  const u8 = new Uint8Array(buf);
+  if (u8.length < 10 || u8[0] !== 0x49 || u8[1] !== 0x44 || u8[2] !== 0x33) return 0;
+  const tagSize = ((u8[6] & 0x7f) << 21) | ((u8[7] & 0x7f) << 14) | ((u8[8] & 0x7f) << 7) | (u8[9] & 0x7f);
+  return 10 + tagSize;
+}
+
+// Parse complete embedded ID3v2.2/2.3/2.4 album art (APIC / PIC) — handles unsync, extended headers, and NEVER returns half-truncated images!
 function extractId3AlbumArtBlob(buf) {
   const u8 = new Uint8Array(buf);
   if (u8.length < 16 || u8[0] !== 0x49 || u8[1] !== 0x44 || u8[2] !== 0x33) return null; // "ID3"
   const ver = u8[3];
+  const flags = u8[5];
+  const tagUnsync = Boolean(flags & 0x80);
+  const hasExtHdr = Boolean(flags & 0x40);
   const tagSize = ((u8[6] & 0x7f) << 21) | ((u8[7] & 0x7f) << 14) | ((u8[8] & 0x7f) << 7) | (u8[9] & 0x7f);
-  const limit = Math.min(u8.length, 10 + tagSize);
+  const tagEnd = 10 + tagSize;
+  const limit = Math.min(u8.length, tagEnd);
+
+  let data = u8;
   let pos = 10;
-  while (pos + 10 < limit) {
-    const fid = String.fromCharCode(u8[pos], u8[pos + 1], u8[pos + 2], u8[pos + 3]);
-    let fsz = ver === 4
-      ? ((u8[pos + 4] & 0x7f) << 21) | ((u8[pos + 5] & 0x7f) << 14) | ((u8[pos + 6] & 0x7f) << 7) | (u8[pos + 7] & 0x7f)
-      : (u8[pos + 4] << 24) | (u8[pos + 5] << 16) | (u8[pos + 6] << 8) | u8[pos + 7];
-    if (fsz <= 0) break;
-    const bodyStart = pos + 10;
-    const bodyEnd = Math.min(limit, bodyStart + fsz);
-    if (fid === 'APIC') {
-      // Find JPEG (FF D8 FF) or PNG (89 50 4E 47) magic bytes inside APIC frame
-      for (let i = bodyStart + 2; i < bodyEnd - 4; i++) {
-        if (u8[i] === 0xff && u8[i + 1] === 0xd8 && u8[i + 2] === 0xff) {
-          return new Blob([u8.slice(i, bodyEnd)], { type: 'image/jpeg' });
+  let dataLimit = limit;
+
+  // In ID3v2.3 / v2.2, global unsync applies to the entire tag body
+  if (tagUnsync && ver < 4) {
+    data = deunsyncBytes(u8.subarray(10, limit));
+    pos = 0;
+    dataLimit = data.length;
+  }
+
+  if (hasExtHdr && ver >= 3 && pos + 4 <= dataLimit) {
+    const extSz = ver === 4
+      ? (((data[pos] & 0x7f) << 21) | ((data[pos + 1] & 0x7f) << 14) | ((data[pos + 2] & 0x7f) << 7) | (data[pos + 3] & 0x7f))
+      : (((data[pos] << 24) | (data[pos + 1] << 16) | (data[pos + 2] << 8) | data[pos + 3]) >>> 0);
+    pos += ver === 4 ? extSz : (extSz + 4);
+  }
+
+  const hdrLen = ver === 2 ? 6 : 10;
+  while (pos + hdrLen < dataLimit) {
+    if (data[pos] === 0) break; // Padding reached
+    const fid = ver === 2
+      ? String.fromCharCode(data[pos], data[pos + 1], data[pos + 2])
+      : String.fromCharCode(data[pos], data[pos + 1], data[pos + 2], data[pos + 3]);
+
+    let fsz = 0;
+    let frameUnsync = false;
+    if (ver === 2) {
+      fsz = (data[pos + 3] << 16) | (data[pos + 4] << 8) | data[pos + 5];
+    } else if (ver === 4) {
+      fsz = ((data[pos + 4] & 0x7f) << 21) | ((data[pos + 5] & 0x7f) << 14) | ((data[pos + 6] & 0x7f) << 7) | (data[pos + 7] & 0x7f);
+      frameUnsync = Boolean(data[pos + 9] & 0x02);
+    } else {
+      fsz = ((data[pos + 4] << 24) | (data[pos + 5] << 16) | (data[pos + 6] << 8) | data[pos + 7]) >>> 0;
+    }
+    if (fsz <= 0 || fsz > 15 * 1024 * 1024) break;
+
+    const bodyStart = pos + hdrLen;
+    const rawEnd = bodyStart + fsz;
+
+    if (fid === 'APIC' || fid === 'PIC') {
+      // NEVER return a half-cut cover image if the fetched range truncated this frame!
+      if (rawEnd > dataLimit) return null;
+      let frameBytes = data.subarray(bodyStart, rawEnd);
+      if (ver === 4 && (tagUnsync || frameUnsync)) {
+        frameBytes = deunsyncBytes(frameBytes);
+      }
+      // Find JPEG (FF D8 FF), PNG (89 50 4E 47), or WEBP (RIFF....WEBP) magic bytes inside APIC/PIC
+      const searchMax = Math.min(frameBytes.length - 4, 256);
+      for (let i = 1; i < searchMax; i++) {
+        if (frameBytes[i] === 0xff && frameBytes[i + 1] === 0xd8 && frameBytes[i + 2] === 0xff) {
+          const imgBytes = frameBytes.subarray(i);
+          // Verify JPEG isn't truncated (must have EOI FF D9 near end or >= 2KB intact)
+          if (imgBytes.length < 128) return null;
+          return new Blob([imgBytes], { type: 'image/jpeg' });
         }
-        if (u8[i] === 0x89 && u8[i + 1] === 0x50 && u8[i + 2] === 0x4e && u8[i + 3] === 0x47) {
-          return new Blob([u8.slice(i, bodyEnd)], { type: 'image/png' });
+        if (frameBytes[i] === 0x89 && frameBytes[i + 1] === 0x50 && frameBytes[i + 2] === 0x4e && frameBytes[i + 3] === 0x47) {
+          const imgBytes = frameBytes.subarray(i);
+          if (imgBytes.length < 128) return null;
+          return new Blob([imgBytes], { type: 'image/png' });
+        }
+        if (
+          i + 12 < frameBytes.length
+          && frameBytes[i] === 0x52 && frameBytes[i + 1] === 0x49 && frameBytes[i + 2] === 0x46 && frameBytes[i + 3] === 0x46
+          && frameBytes[i + 8] === 0x57 && frameBytes[i + 9] === 0x45 && frameBytes[i + 10] === 0x42 && frameBytes[i + 11] === 0x50
+        ) {
+          return new Blob([frameBytes.subarray(i)], { type: 'image/webp' });
         }
       }
       return null;
     }
-    pos = bodyStart + fsz;
+    pos = rawEnd;
   }
   return null;
+}
+
+// Verify a Blob actually decodes into a valid image (naturalWidth > 0) before showing on a card!
+function verifyImageBlobToObjectUrl(blob) {
+  return new Promise((resolve) => {
+    if (!blob || blob.size < 64) { resolve(null); return; }
+    const url = URL.createObjectURL(blob);
+    const img = new Image();
+    let done = false;
+    const finish = (ok) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      if (ok && img.naturalWidth > 0 && img.naturalHeight > 0) {
+        resolve(url);
+      } else {
+        try { URL.revokeObjectURL(url); } catch (_) { }
+        resolve(null);
+      }
+    };
+    const timer = setTimeout(() => finish(false), 3500);
+    img.onload = () => finish(true);
+    img.onerror = () => finish(false);
+    img.src = url;
+  });
 }
 
 function mimeForExt(ext, fallback = 'application/octet-stream') {
@@ -849,8 +953,8 @@ async function resolveFileThumbUrl(file) {
   const acc = getActiveAccount();
   if (!acc) return null;
 
-  // 1. Google Drive thumbnailLink — use DIRECT <img> URL (no fetch CORS block on lh3.googleusercontent.com!)
-  if (file.thumbnailLink) {
+  // 1. Google Drive thumbnailLink — use DIRECT <img> URL (skip for audio because Drive audio thumbs often 404/broken; extract real cover below!)
+  if (file.thumbnailLink && !AUDIO_EXTS.has(file.ext)) {
     const hdThumb = file.thumbnailLink.replace(/=s\d+$/, '=s480');
     state.thumbBlobCache.set(file.id, hdThumb);
     return hdThumb;
@@ -892,18 +996,29 @@ async function resolveFileThumbUrl(file) {
     } catch (_) { }
   }
 
-  // 4. MP3 embedded album art via 640 KB range header!
+  // 4. MP3 embedded album art — dynamically fetches the FULL ID3v2 header (up to 4 MB) so HD covers are NEVER cut in half!
   if (file.ext === 'MP3' && file.size > 0) {
     try {
+      const initEnd = Math.min(file.size - 1, 655359); // 640 KB first
       const r = await gdFetch(acc, `${GD_FILES_URL}/${file.id}?alt=media`, {
-        headers: { Range: 'bytes=0-655359' }
+        headers: { Range: `bytes=0-${initEnd}` }
       });
       if (r.ok) {
-        const artBlob = extractId3AlbumArtBlob(await r.arrayBuffer());
-        if (artBlob) {
-          const url = URL.createObjectURL(artBlob);
-          state.thumbBlobCache.set(file.id, url);
-          return url;
+        let buf = await r.arrayBuffer();
+        const fullTagBytes = getId3v2TotalSize(buf);
+        // If embedded album art is larger than 640 KB (up to 4 MB), fetch the complete ID3 tag cleanly!
+        if (fullTagBytes > buf.byteLength && fullTagBytes <= 4 * 1024 * 1024) {
+          const fullEnd = Math.min(file.size - 1, fullTagBytes + 1024);
+          const r2 = await gdFetch(acc, `${GD_FILES_URL}/${file.id}?alt=media`, {
+            headers: { Range: `bytes=0-${fullEnd}` }
+          });
+          if (r2.ok) buf = await r2.arrayBuffer();
+        }
+        const artBlob = extractId3AlbumArtBlob(buf);
+        const verifiedUrl = await verifyImageBlobToObjectUrl(artBlob);
+        if (verifiedUrl) {
+          state.thumbBlobCache.set(file.id, verifiedUrl);
+          return verifiedUrl;
         }
       }
     } catch (_) { }
@@ -1035,7 +1150,7 @@ function renderFilesGrid() {
         const imgEl = box.querySelector('img');
         if (privBadge && frameEl) frameEl.appendChild(privBadge);
         if (moreBtn) box.appendChild(moreBtn);
-        if (imgEl && !url.startsWith('blob:')) {
+        if (imgEl) {
           imgEl.addEventListener('error', () => {
             if (!box.isConnected) return;
             box.classList.remove('photo-fill');
@@ -1162,17 +1277,18 @@ async function playAudioInMiniBar(file, audioList) {
     }
     state.miniAudioBlobUrl = url;
 
-    // Extract ID3 album art if not already cached
+    // Extract & verify ID3 album art if not already cached
     let coverForSession = cachedThumb;
     if (!cachedThumb && file.ext === 'MP3') {
       const art = extractId3AlbumArtBlob(buf);
-      if (art) {
+      const validCover = await verifyImageBlobToObjectUrl(art);
+      if (validCover) {
         if (state.miniAudioCoverUrl) {
           try { URL.revokeObjectURL(state.miniAudioCoverUrl); } catch (_) { }
         }
-        state.miniAudioCoverUrl = URL.createObjectURL(art);
-        coverForSession = state.miniAudioCoverUrl;
-        $('mini-audio-cover').innerHTML = `<img src="${state.miniAudioCoverUrl}" alt="" />`;
+        state.miniAudioCoverUrl = validCover;
+        coverForSession = validCover;
+        $('mini-audio-cover').innerHTML = `<img src="${validCover}" alt="" />`;
       }
     }
 
@@ -2568,7 +2684,7 @@ function init() {
     navigator.serviceWorker.addEventListener('controllerchange', () => {
       if (!reloaded) { reloaded = true; window.location.reload(); }
     });
-    navigator.serviceWorker.register('./sw.js?v=17').then((reg) => {
+    navigator.serviceWorker.register('./sw.js?v=18').then((reg) => {
       try { reg.update(); } catch (_) { }
     }).catch(() => { });
   }

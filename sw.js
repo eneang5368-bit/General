@@ -1,4 +1,4 @@
-const CACHE_NAME = 'filehub-pwa-v17';
+const CACHE_NAME = 'filehub-pwa-v18';
 
 self.addEventListener('install', (e) => {
   self.skipWaiting();
