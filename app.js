@@ -650,10 +650,22 @@ const ThumbDB = (() => {
     },
     async put(key, blob) {
       const db = await open();
-      if (!db || !blob) return;
+      // Strict safety cap: ONLY cache small thumbnails (<= 350 KB) and auto-prune > 120 items (~15 MB max total!)
+      if (!db || !blob || blob.size > 350 * 1024) return;
       try {
         const tx = db.transaction('thumbs', 'readwrite');
-        tx.objectStore('thumbs').put(blob, key);
+        const store = tx.objectStore('thumbs');
+        store.put(blob, key);
+        const countReq = store.count();
+        countReq.onsuccess = () => {
+          if (countReq.result > 120) {
+            const keysReq = store.getAllKeys();
+            keysReq.onsuccess = () => {
+              const excess = (keysReq.result || []).slice(0, countReq.result - 100);
+              for (const k of excess) store.delete(k);
+            };
+          }
+        };
       } catch (_) { }
     }
   };
@@ -2811,7 +2823,7 @@ function init() {
     navigator.serviceWorker.addEventListener('controllerchange', () => {
       if (!reloaded) { reloaded = true; window.location.reload(); }
     });
-    navigator.serviceWorker.register('./sw.js?v=19').then((reg) => {
+    navigator.serviceWorker.register('./sw.js?v=20').then((reg) => {
       try { reg.update(); } catch (_) { }
     }).catch(() => { });
   }
