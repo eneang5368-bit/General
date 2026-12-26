@@ -4,7 +4,7 @@
    Zero secrets bundled; authenticates live against /general/users.json.
    ========================================================================== */
 
-const PWA_APP_VERSION = 27;
+const PWA_APP_VERSION = 28;
 const FB_BASE = 'https://lokbdey-939bc-default-rtdb.asia-southeast1.firebasedatabase.app';
 const GD_TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const GD_FILES_URL = 'https://www.googleapis.com/drive/v3/files';
@@ -2862,10 +2862,29 @@ function init() {
     navigator.serviceWorker.addEventListener('controllerchange', () => {
       if (!reloaded) { reloaded = true; window.location.reload(); }
     });
-    navigator.serviceWorker.register('./sw.js?v=27').then((reg) => {
+    navigator.serviceWorker.register('./sw.js?v=28').then((reg) => {
       try { reg.update(); } catch (_) { }
     }).catch(() => { });
   }
+
+  // Fix iOS standalone PWA (iPhone 14/15/16 Pro Max) 59px bottom dead-zone bug with black-translucent status bar!
+  function syncPhysicalAppHeight() {
+    try {
+      const dev = detectPhoneKind();
+      if (dev.isIOS && isInstalledApp()) {
+        const isPortrait = window.innerHeight >= window.innerWidth;
+        const fullH = isPortrait
+          ? Math.max(window.innerHeight, window.screen.height, window.screen.width)
+          : Math.max(window.innerHeight, Math.min(window.screen.height, window.screen.width));
+        document.documentElement.style.setProperty('--app-h', `${fullH}px`);
+      } else {
+        document.documentElement.style.setProperty('--app-h', `${window.innerHeight}px`);
+      }
+    } catch (_) { }
+  }
+  syncPhysicalAppHeight();
+  window.addEventListener('resize', syncPhysicalAppHeight);
+  window.addEventListener('orientationchange', () => setTimeout(syncPhysicalAppHeight, 120));
 
   // Auto-detect newer PWA UI version on iOS Home Screen app & reload cleanly!
   async function checkPwaSelfUpdate() {
