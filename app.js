@@ -2861,7 +2861,7 @@ function init() {
     navigator.serviceWorker.addEventListener('controllerchange', () => {
       if (!reloaded) { reloaded = true; window.location.reload(); }
     });
-    navigator.serviceWorker.register('./sw.js?v=22').then((reg) => {
+    navigator.serviceWorker.register('./sw.js?v=23').then((reg) => {
       try { reg.update(); } catch (_) { }
     }).catch(() => { });
   }

@@ -27,6 +27,7 @@ html, body {
   padding: 0;
   width: 100%;
   height: 100%;
+  min-height: 100dvh;
   overflow: hidden;
   background: var(--navy-header);
   color: #f8fafc;
@@ -660,33 +661,35 @@ html, body {
 .tile-name.private { color: #7c3aed; font-weight: 600; }
 .tile-name.shared { color: #0369a1; font-weight: 600; }
 
-/* ================= FLOATING BOTTOM NAV BAR (Matches Mockup 1:1) ================= */
+/* ================= NATIVE FULL-BOTTOM DOCK BAR (Flush to iPhone/Android Bottom Edge) ================= */
 .bottom-nav-wrap {
   position: fixed;
   left: 0;
   right: 0;
   bottom: 0;
-  padding: 0 14px calc(10px + var(--safe-bottom));
-  pointer-events: none;
+  padding: 0;
+  background: rgba(11, 23, 46, 0.98);
+  border-top: 1px solid rgba(56, 189, 248, 0.22);
+  box-shadow: 0 -6px 22px rgba(5, 12, 28, 0.28);
+  padding-bottom: max(6px, var(--safe-bottom));
   z-index: 25;
   display: flex;
   justify-content: center;
+  transform: translateZ(0);
 }
 
 .bottom-nav {
-  pointer-events: auto;
   width: 100%;
-  max-width: 460px;
-  height: 64px;
-  background: rgba(11, 23, 46, 0.97);
-  border: 1px solid rgba(56, 189, 248, 0.24);
-  border-radius: 22px;
-  box-shadow: 0 10px 26px rgba(5, 12, 28, 0.36);
-  transform: translateZ(0);
+  max-width: 520px;
+  height: 58px;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
   display: grid;
   grid-template-columns: repeat(4, 1fr);
   align-items: center;
-  padding: 0 6px;
+  padding: 4px 6px 0;
 }
 
 .nav-item {
@@ -1250,7 +1253,7 @@ html, body {
 .toast {
   position: fixed;
   left: 50%;
-  bottom: calc(86px + var(--safe-bottom));
+  bottom: calc(74px + max(6px, var(--safe-bottom)));
   transform: translateX(-50%);
   background: rgba(15, 23, 42, 0.94);
   color: #f8fafc;
@@ -1410,9 +1413,9 @@ html, body {
   position: fixed;
   left: 0;
   right: 0;
-  bottom: calc(80px + var(--safe-bottom));
+  bottom: calc(68px + max(6px, var(--safe-bottom)));
   z-index: 42;
-  padding: 0 14px;
+  padding: 0 10px;
   pointer-events: none;
   display: flex;
   justify-content: center;
