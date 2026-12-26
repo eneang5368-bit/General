@@ -4,6 +4,7 @@
    Zero secrets bundled; authenticates live against /general/users.json.
    ========================================================================== */
 
+const PWA_APP_VERSION = 25;
 const FB_BASE = 'https://lokbdey-939bc-default-rtdb.asia-southeast1.firebasedatabase.app';
 const GD_TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const GD_FILES_URL = 'https://www.googleapis.com/drive/v3/files';
@@ -2861,10 +2862,28 @@ function init() {
     navigator.serviceWorker.addEventListener('controllerchange', () => {
       if (!reloaded) { reloaded = true; window.location.reload(); }
     });
-    navigator.serviceWorker.register('./sw.js?v=24').then((reg) => {
+    navigator.serviceWorker.register('./sw.js?v=25').then((reg) => {
       try { reg.update(); } catch (_) { }
     }).catch(() => { });
   }
+
+  // Auto-detect newer PWA UI version on iOS Home Screen app & reload cleanly!
+  async function checkPwaSelfUpdate() {
+    try {
+      const r = await fetch(`./index.html?chk=${Date.now()}`, { cache: 'no-store' });
+      if (!r.ok) return false;
+      const txt = await r.text();
+      const m = txt.match(/app\.js\?v=(\d+)/);
+      if (m && Number(m[1]) > PWA_APP_VERSION) {
+        window.location.reload();
+        return true;
+      }
+    } catch (_) { }
+    return false;
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) checkPwaSelfUpdate();
+  });
 
   // Wire Floating Mini Music Player Controls
   const miniAudioEl = $('mini-audio-el');
@@ -2966,6 +2985,7 @@ function init() {
     renderFilesGrid();
   });
   $('btn-refresh').addEventListener('click', async () => {
+    if (await checkPwaSelfUpdate()) return;
     state.folderCache.clear();
     state.lastGridSig = '';
     for (const u of state.thumbBlobCache.values()) {

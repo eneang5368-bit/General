@@ -27,9 +27,9 @@ html, body {
   padding: 0;
   width: 100%;
   height: 100%;
-  min-height: 100dvh;
+  min-height: -webkit-fill-available;
   overflow: hidden;
-  background: var(--navy-header);
+  background: #0b172e;
   color: #f8fafc;
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "Khmer OS Battambang", Roboto, sans-serif;
   -webkit-font-smoothing: antialiased;
@@ -238,16 +238,16 @@ html, body {
   color: #64748b;
 }
 
-/* ================= APP SHELL ================= */
+/* ================= APP SHELL (Physical edge-to-edge on iPhone & Android!) ================= */
 .app-shell {
+  position: fixed;
+  inset: 0;
   display: flex;
   flex-direction: column;
   width: 100%;
-  height: 100%;
   max-width: 960px;
   margin: 0 auto;
   background: var(--bg-canvas);
-  position: relative;
 }
 
 /* ================= TOP DARK-NAVY HEADER ================= */
@@ -413,7 +413,7 @@ html, body {
   touch-action: pan-y;
   background: var(--bg-canvas);
   color: var(--text-dark);
-  padding-bottom: calc(92px + var(--safe-bottom));
+  padding-bottom: 18px;
 }
 
 .breadcrumb-bar {
@@ -661,21 +661,18 @@ html, body {
 .tile-name.private { color: #7c3aed; font-weight: 600; }
 .tile-name.shared { color: #0369a1; font-weight: 600; }
 
-/* ================= NATIVE FULL-BOTTOM DOCK BAR (Flush to iPhone/Android Bottom Edge) ================= */
+/* ================= NATIVE FULL-BOTTOM DOCK BAR (Flex child pinned to physical screen bottom!) ================= */
 .bottom-nav-wrap {
-  position: fixed;
-  left: 0;
-  right: 0;
-  bottom: 0;
+  flex-shrink: 0;
+  width: 100%;
   padding: 0;
-  background: rgba(11, 23, 46, 0.98);
+  background: #0b172e;
   border-top: 1px solid rgba(56, 189, 248, 0.22);
-  box-shadow: 0 -6px 22px rgba(5, 12, 28, 0.28);
-  padding-bottom: max(4px, calc(var(--safe-bottom) - 20px));
+  box-shadow: 0 -4px 18px rgba(5, 12, 28, 0.22);
+  padding-bottom: max(4px, calc(var(--safe-bottom) - 18px));
   z-index: 25;
   display: flex;
   justify-content: center;
-  transform: translateZ(0);
 }
 
 .bottom-nav {
@@ -1553,7 +1550,7 @@ html, body {
 }
 
 body.has-mini-audio .files-grid {
-  padding-bottom: calc(168px + var(--safe-bottom));
+  padding-bottom: 84px;
 }
 body.has-mini-audio .toast {
   bottom: calc(152px + var(--safe-bottom));
