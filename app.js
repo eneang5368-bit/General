@@ -4,7 +4,7 @@
    Zero secrets bundled; authenticates live against /general/users.json.
    ========================================================================== */
 
-const PWA_APP_VERSION = 26;
+const PWA_APP_VERSION = 27;
 const FB_BASE = 'https://lokbdey-939bc-default-rtdb.asia-southeast1.firebasedatabase.app';
 const GD_TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const GD_FILES_URL = 'https://www.googleapis.com/drive/v3/files';
@@ -1510,7 +1510,7 @@ function cleanupViewerBlob() {
         m.querySelectorAll('source').forEach((s) => s.remove());
         m.removeAttribute('src');
         m.load();
-      } catch (_) {}
+      } catch (_) { }
     });
     stage.innerHTML = '';
   }
@@ -1879,7 +1879,7 @@ async function recordItemOwner(itemName, driveId = '') {
   if (state.vault) state.vault.item_owners = owners;
   try {
     await fbPatch('/general/image_tabs/file_vault__dot__json.json', patch);
-  } catch (_) {}
+  } catch (_) { }
 }
 
 async function notifyVaultChanged(activityEv = null) {
@@ -2025,7 +2025,7 @@ async function createFolderPrompt() {
     });
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     let newFldId = '';
-    try { newFldId = (await r.json()).id || ''; } catch (_) {}
+    try { newFldId = (await r.json()).id || ''; } catch (_) { }
     await recordItemOwner(name.trim(), newFldId);
     await notifyVaultChanged({
       user: state.user.username,
@@ -2862,7 +2862,7 @@ function init() {
     navigator.serviceWorker.addEventListener('controllerchange', () => {
       if (!reloaded) { reloaded = true; window.location.reload(); }
     });
-    navigator.serviceWorker.register('./sw.js?v=26').then((reg) => {
+    navigator.serviceWorker.register('./sw.js?v=27').then((reg) => {
       try { reg.update(); } catch (_) { }
     }).catch(() => { });
   }

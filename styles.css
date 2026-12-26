@@ -685,15 +685,14 @@ html, body {
 .tile-name.private { color: #7c3aed; font-weight: 600; }
 .tile-name.shared { color: #0369a1; font-weight: 600; }
 
-/* ================= NATIVE FULL-BOTTOM DOCK BAR (Ultra-slim & seated low right above iPhone Home Bar!) ================= */
+/* ================= NATIVE FULL-BOTTOM DOCK BAR (Flush 0px to the very bottom edge!) ================= */
 .bottom-nav-wrap {
   flex-shrink: 0;
   width: 100%;
-  padding: 0;
+  padding: 0 !important;
   background: #0b172e;
   border-top: 1px solid rgba(56, 189, 248, 0.20);
-  box-shadow: 0 -4px 16px rgba(5, 12, 28, 0.22);
-  padding-bottom: max(2px, calc(var(--safe-bottom) - 26px));
+  box-shadow: 0 -4px 14px rgba(5, 12, 28, 0.22);
   z-index: 25;
   display: flex;
   justify-content: center;
@@ -702,7 +701,7 @@ html, body {
 .bottom-nav {
   width: 100%;
   max-width: 520px;
-  height: 48px;
+  height: 50px;
   background: transparent;
   border: none;
   border-radius: 0;
@@ -1274,7 +1273,7 @@ html, body {
 .toast {
   position: fixed;
   left: 50%;
-  bottom: calc(60px + max(2px, calc(var(--safe-bottom) - 26px)));
+  bottom: 62px;
   transform: translateX(-50%);
   background: rgba(15, 23, 42, 0.94);
   color: #f8fafc;
@@ -1434,7 +1433,7 @@ html, body {
   position: fixed;
   left: 0;
   right: 0;
-  bottom: calc(54px + max(2px, calc(var(--safe-bottom) - 26px)));
+  bottom: 56px;
   z-index: 42;
   padding: 0 10px;
   pointer-events: none;
