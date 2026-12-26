@@ -11,7 +11,7 @@
   <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
   <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png" />
   <title>File Hub — General 2026</title>
-  <link rel="stylesheet" href="./styles.css?v=11" />
+  <link rel="stylesheet" href="./styles.css?v=12" />
 </head>
 <body>
   <!-- LOGIN SCREEN -->
@@ -54,7 +54,8 @@
         <div id="login-error" class="login-error hidden"></div>
         <button type="submit" id="btn-login" class="btn-primary-login">Sign In</button>
       </form>
-      <div class="login-foot" id="login-foot">Synced live with PC File Hub &amp; Google Drive Cloud Pool · v11</div>
+      <button type="button" id="btn-login-install" class="btn-install-login hidden">📲 Install App to Home Screen</button>
+      <div class="login-foot" id="login-foot">Synced live with PC File Hub &amp; Google Drive Cloud Pool · v12</div>
     </div>
   </section>
 
@@ -111,6 +112,21 @@
 
     <!-- VIEW 1: FILES EXPLORER (Bright Crisp White Canvas) -->
     <main id="view-files" class="view-pane active">
+      <!-- Auto Install App Banner (shown ONLY when opened in browser, auto-hides once installed!) -->
+      <div id="install-banner" class="install-banner hidden">
+        <div class="install-banner-left">
+          <img src="./icon-192.png" alt="" class="install-banner-icon" />
+          <div class="install-banner-txt">
+            <div class="install-banner-title" id="install-banner-title">Install File Hub App</div>
+            <div class="install-banner-sub" id="install-banner-sub">1-tap Home Screen access</div>
+          </div>
+        </div>
+        <div class="install-banner-actions">
+          <button id="btn-install-now" class="btn-install-now" type="button">Add</button>
+          <button id="btn-install-dismiss" class="btn-install-x" type="button" aria-label="Dismiss">✕</button>
+        </div>
+      </div>
+
       <div id="breadcrumb-bar" class="breadcrumb-bar hidden">
         <button id="btn-nav-back" class="btn-back" type="button">← Back</button>
         <div id="breadcrumb-path" class="breadcrumb-path">Root</div>
@@ -242,6 +258,6 @@
   <!-- TOAST -->
   <div id="toast" class="toast hidden"></div>
 
-  <script src="./app.js?v=11"></script>
+  <script src="./app.js?v=12"></script>
 </body>
 </html>

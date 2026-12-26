@@ -68,6 +68,11 @@ const I18N = {
     bad_login: 'Invalid username or password.',
     blocked_login: 'This account is disabled.',
     no_vault_perm: 'No File Hub access permission.',
+    install_btn: 'Add App to Home Screen',
+    install_title: 'Install File Hub App',
+    install_sub: '1-tap Home Screen access',
+    install_add: 'Add',
+    installed_ok: '✅ File Hub added to Home Screen!',
   },
   km: {
     login_sub: 'ប្រព័ន្ធផ្ទុកឯកសារ General 2026',
@@ -119,6 +124,11 @@ const I18N = {
     bad_login: 'ឈ្មោះគណនី ឬពាក្យសម្ងាត់មិនត្រឹមត្រូវ!',
     blocked_login: 'គណនីនេះត្រូវបានបិទ!',
     no_vault_perm: 'គណនីអ្នកគ្មានសិទ្ធិចូល File Hub ទេ!',
+    install_btn: 'ដាក់កម្មវិធីលើអេក្រង់ដើម (Add Home)',
+    install_title: 'ដំឡើងកម្មវិធី File Hub',
+    install_sub: 'ដាក់លើអេក្រង់ទូរស័ព្ទ ចុចបើកភ្លាមៗ',
+    install_add: 'ដំឡើង',
+    installed_ok: '✅ បានដំឡើង File Hub លើអេក្រង់ដើមរួចរាល់!',
   },
   zh: {
     login_sub: 'General 2026 企业云盘',
@@ -170,6 +180,11 @@ const I18N = {
     bad_login: '用户名或密码错误',
     blocked_login: '该账号已禁用',
     no_vault_perm: '没有 File Hub 访问权限',
+    install_btn: '添加到手机主屏幕',
+    install_title: '安装 File Hub 应用',
+    install_sub: '一键添加到桌面快速打开',
+    install_add: '添加',
+    installed_ok: '✅ 已添加 File Hub 到主屏幕！',
   }
 };
 
@@ -204,6 +219,8 @@ const state = {
   lastChatPing: 0,
   lastVaultUpdated: 0,
   lastVaultSig: '',
+  deferredInstallPrompt: null,
+  installDismissed: false,
 };
 
 function t(key) {
@@ -294,6 +311,10 @@ function applyLanguage(lang) {
   $('lbl-team-hdr').textContent = t('team_hdr');
   $('inp-chat-msg').placeholder = t('msg_ph');
   if ($('mv-save-phone')) $('mv-save-phone').textContent = `💾 ${t('save_phone')}`;
+  if ($('btn-login-install')) $('btn-login-install').textContent = `📲 ${t('install_btn')}`;
+  if ($('install-banner-title')) $('install-banner-title').textContent = t('install_title');
+  if ($('install-banner-sub')) $('install-banner-sub').textContent = t('install_sub');
+  if ($('btn-install-now')) $('btn-install-now').textContent = t('install_add');
   document.querySelectorAll('[data-i18n]').forEach((el) => {
     el.textContent = t(el.dataset.i18n);
   });
@@ -1062,6 +1083,10 @@ async function openMediaViewer(file, currentList) {
   viewer.classList.remove('hidden');
   nav.classList.toggle('hidden', state.viewerItems.length <= 1);
   if ($('mv-save-phone')) $('mv-save-phone').textContent = `💾 ${t('save_phone')}`;
+  if ($('btn-login-install')) $('btn-login-install').textContent = `📲 ${t('install_btn')}`;
+  if ($('install-banner-title')) $('install-banner-title').textContent = t('install_title');
+  if ($('install-banner-sub')) $('install-banner-sub').textContent = t('install_sub');
+  if ($('btn-install-now')) $('btn-install-now').textContent = t('install_add');
   await renderCurrentViewerItem();
 }
 
@@ -1585,6 +1610,7 @@ function openItemActionsSheet(item, isFolder) {
 
 function openProfileSheet() {
   const u = state.user;
+  const showInst = !isInstalledApp();
   openSheet(`
     <h3 class="sheet-title">${isAdmin() ? '👑' : '👤'} ${escapeHtml(u.username)} <span style="font-size:12px;color:#38bdf8;">(${escapeHtml(u.role)})</span></h3>
     <div style="display:flex;gap:8px;margin-bottom:14px;">
@@ -1592,6 +1618,7 @@ function openProfileSheet() {
       <button class="lang-btn ${state.lang === 'en' ? 'active' : ''}" data-setlang="en" style="flex:1;padding:9px;">English (EN)</button>
       <button class="lang-btn ${state.lang === 'zh' ? 'active' : ''}" data-setlang="zh" style="flex:1;padding:9px;">中文</button>
     </div>
+    ${showInst ? `<button class="sheet-btn" id="btn-prof-install" type="button">📲 <span>${escapeHtml(t('install_btn'))}</span></button>` : ''}
     <button class="sheet-btn danger" id="btn-logout" type="button">🚪 <span>${escapeHtml(t('sign_out'))}</span></button>
   `, (root) => {
     root.querySelectorAll('[data-setlang]').forEach((b) => {
@@ -1600,6 +1627,13 @@ function openProfileSheet() {
         closeSheet();
       });
     });
+    const instBtn = root.querySelector('#btn-prof-install');
+    if (instBtn) {
+      instBtn.addEventListener('click', () => {
+        closeSheet();
+        triggerInstallApp();
+      });
+    }
     root.querySelector('#btn-logout').addEventListener('click', () => {
       localStorage.removeItem('fh_saved_user');
       clearInterval(state.chatPollTimer);
@@ -1607,7 +1641,129 @@ function openProfileSheet() {
       closeSheet();
       $('app-shell').classList.add('hidden');
       $('login-screen').classList.remove('hidden');
+      updateInstallUi();
     });
+  });
+}
+
+/* ================= AUTO ADD TO HOME SCREEN / INSTALL APP ================= */
+function isInstalledApp() {
+  return Boolean(
+    window.matchMedia('(display-mode: standalone)').matches
+    || window.navigator.standalone === true
+    || document.referrer.startsWith('android-app://')
+  );
+}
+
+function detectPhoneKind() {
+  const ua = navigator.userAgent || '';
+  const isIOS = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const isAndroid = /Android/i.test(ua);
+  const isInApp = /FBAN|FBAV|Instagram|Telegram|Line\/|MicroMessenger|Zalo|Messenger/i.test(ua);
+  const isIOSNonSafari = isIOS && /CriOS|FxiOS|EdgiOS|OPiOS/i.test(ua);
+  return { isIOS, isAndroid, isInApp, isIOSNonSafari };
+}
+
+function updateInstallUi() {
+  const installed = isInstalledApp();
+  const loginBtn = $('btn-login-install');
+  const banner = $('install-banner');
+  if (loginBtn) {
+    loginBtn.classList.toggle('hidden', installed);
+  }
+  if (banner) {
+    banner.classList.toggle('hidden', installed || state.installDismissed);
+  }
+}
+
+async function triggerInstallApp() {
+  if (isInstalledApp()) {
+    toast(t('installed_ok'));
+    return;
+  }
+  // 1. Android / Chrome / Edge / Samsung Internet: TRUE 1-TAP NATIVE OS INSTALL PROMPT!
+  if (state.deferredInstallPrompt) {
+    try {
+      const promptEv = state.deferredInstallPrompt;
+      state.deferredInstallPrompt = null;
+      promptEv.prompt();
+      const choice = await promptEv.userChoice;
+      if (choice && choice.outcome === 'accepted') {
+        state.installDismissed = true;
+        updateInstallUi();
+        toast(t('installed_ok'), 3500);
+      }
+      return;
+    } catch (_) { }
+  }
+
+  // 2. Smart phone-model guide (iPhone Safari / In-app browser / Android fallback)
+  const dev = detectPhoneKind();
+  const shareSvg = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#38bdf8" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle;"><path d="M12 3v12"/><path d="M8 7l4-4 4 4"/><path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/></svg>`;
+  let stepsHtml = '';
+  let footerArrow = '';
+
+  if (dev.isInApp || dev.isIOSNonSafari) {
+    const browserName = dev.isIOS ? 'Safari 🧭' : 'Chrome 🌐';
+    stepsHtml = state.lang === 'km' ? `
+      <div class="install-step"><span class="install-step-num">1</span><span>ចុចប៊ូតុង <b>⋯</b> ឬ <b>Open in ${browserName}</b> ជាមុនសិន</span></div>
+      <div class="install-step"><span class="install-step-num">2</span><span>រួចចុច <b>📲 ដំឡើង / Add to Home Screen</b> ដើម្បីដាក់លើអេក្រង់ដើម</span></div>
+    ` : (state.lang === 'zh' ? `
+      <div class="install-step"><span class="install-step-num">1</span><span>先点击右上角 <b>⋯</b> 选择在 <b>${browserName}</b> 打开</span></div>
+      <div class="install-step"><span class="install-step-num">2</span><span>然后点击 <b>📲 添加到主屏幕</b> 即可安装</span></div>
+    ` : `
+      <div class="install-step"><span class="install-step-num">1</span><span>Tap <b>⋯</b> and choose <b>Open in ${browserName}</b> first</span></div>
+      <div class="install-step"><span class="install-step-num">2</span><span>Then tap <b>📲 Add to Home Screen</b> to install</span></div>
+    `);
+  } else if (dev.isIOS) {
+    stepsHtml = state.lang === 'km' ? `
+      <div class="install-step"><span class="install-step-num">1</span><span>ចុចប៊ូតុង <b>Share</b> ${shareSvg} នៅខាងក្រោមអេក្រង់ Safari</span></div>
+      <div class="install-step"><span class="install-step-num">2</span><span>អូសឡើងលើបន្តិច រួចចុច <b>➕ Add to Home Screen</b></span></div>
+      <div class="install-step"><span class="install-step-num">3</span><span>ចុច <b>Add</b> នៅខាងលើស្តាំ — កម្មវិធីនឹងលោតលើអេក្រង់ដើមភ្លាម!</span></div>
+    ` : (state.lang === 'zh' ? `
+      <div class="install-step"><span class="install-step-num">1</span><span>点击 Safari 底部的 <b>分享按钮</b> ${shareSvg}</span></div>
+      <div class="install-step"><span class="install-step-num">2</span><span>向上滑动并点击 <b>➕ 添加到主屏幕</b></span></div>
+      <div class="install-step"><span class="install-step-num">3</span><span>点击右上角 <b>添加</b> 即可完成安装！</span></div>
+    ` : `
+      <div class="install-step"><span class="install-step-num">1</span><span>Tap the <b>Share</b> button ${shareSvg} at the bottom of Safari</span></div>
+      <div class="install-step"><span class="install-step-num">2</span><span>Scroll down and tap <b>➕ Add to Home Screen</b></span></div>
+      <div class="install-step"><span class="install-step-num">3</span><span>Tap <b>Add</b> at top-right — File Hub appears on your Home Screen!</span></div>
+    `);
+    footerArrow = `<div class="install-ios-arrow">⬇</div>`;
+  } else {
+    stepsHtml = state.lang === 'km' ? `
+      <div class="install-step"><span class="install-step-num">1</span><span>ចុចប៊ូតុង <b>⋮</b> (ម៉ឺនុយ 3 ចំណុច) នៅជ្រុងខាងលើស្តាំ Chrome</span></div>
+      <div class="install-step"><span class="install-step-num">2</span><span>ចុច <b>📲 Install app</b> ឬ <b>Add to Home screen</b></span></div>
+      <div class="install-step"><span class="install-step-num">3</span><span>ចុច <b>Install</b> — កម្មវិធីនឹងលោតលើអេក្រង់ដើមភ្លាម!</span></div>
+    ` : (state.lang === 'zh' ? `
+      <div class="install-step"><span class="install-step-num">1</span><span>点击浏览器右上角 <b>⋮</b> 菜单</span></div>
+      <div class="install-step"><span class="install-step-num">2</span><span>点击 <b>📲 安装应用 / 添加到主屏幕</b></span></div>
+      <div class="install-step"><span class="install-step-num">3</span><span>点击 <b>安装</b> 即可添加到桌面！</span></div>
+    ` : `
+      <div class="install-step"><span class="install-step-num">1</span><span>Tap the <b>⋮</b> menu icon at top-right of your browser</span></div>
+      <div class="install-step"><span class="install-step-num">2</span><span>Tap <b>📲 Install app</b> or <b>Add to Home screen</b></span></div>
+      <div class="install-step"><span class="install-step-num">3</span><span>Tap <b>Install</b> — File Hub appears on your Home Screen!</span></div>
+    `);
+  }
+
+  openSheet(`
+    <h3 class="sheet-title">📲 ${escapeHtml(t('install_title'))}</h3>
+    <div class="install-guide-card">${stepsHtml}</div>
+    ${(dev.isInApp || dev.isIOSNonSafari) ? `<button class="sheet-btn" id="btn-copy-app-url" type="button">📋 <span>Copy App Link</span></button>` : ''}
+    ${footerArrow}
+  `, (root) => {
+    const cp = root.querySelector('#btn-copy-app-url');
+    if (cp) {
+      cp.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(window.location.origin + window.location.pathname);
+          toast('✅ Link copied! Paste in Safari / Chrome');
+        } catch (_) {
+          toast(window.location.href, 4000);
+        }
+        closeSheet();
+      });
+    }
   });
 }
 
@@ -2076,10 +2232,32 @@ function init() {
     navigator.serviceWorker.addEventListener('controllerchange', () => {
       if (!reloaded) { reloaded = true; window.location.reload(); }
     });
-    navigator.serviceWorker.register('./sw.js?v=11').then((reg) => {
+    navigator.serviceWorker.register('./sw.js?v=12').then((reg) => {
       try { reg.update(); } catch (_) { }
     }).catch(() => { });
   }
+
+  // Capture Android / Chrome / Edge / Samsung Internet 1-tap Install prompt
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    state.deferredInstallPrompt = e;
+    updateInstallUi();
+  });
+  window.addEventListener('appinstalled', () => {
+    state.deferredInstallPrompt = null;
+    state.installDismissed = true;
+    updateInstallUi();
+    toast(t('installed_ok'), 3500);
+  });
+  if ($('btn-login-install')) $('btn-login-install').addEventListener('click', triggerInstallApp);
+  if ($('btn-install-now')) $('btn-install-now').addEventListener('click', triggerInstallApp);
+  if ($('btn-install-dismiss')) {
+    $('btn-install-dismiss').addEventListener('click', () => {
+      state.installDismissed = true;
+      updateInstallUi();
+    });
+  }
+  updateInstallUi();
 
   document.querySelectorAll('.lang-btn').forEach((b) => {
     b.addEventListener('click', () => applyLanguage(b.dataset.lang));
