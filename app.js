@@ -766,17 +766,33 @@ async function loadCurrentFolder(showLoader = true) {
       }
 
       const all = Array.isArray(data.files) ? data.files : [];
-      const newFolders = all.filter((f) => f.mimeType === GD_FOLDER_MIME);
-      const newFiles = all.filter((f) => f.mimeType !== GD_FOLDER_MIME).map((f) => ({
-        id: f.id,
-        name: f.name || 'Untitled',
-        ext: getExt(f.name),
-        mimeType: f.mimeType || '',
-        size: Number(f.size || 0),
-        modifiedTime: f.modifiedTime || '',
-        thumbnailLink: f.thumbnailLink || '',
-        hasThumbnail: Boolean(f.hasThumbnail)
-      }));
+      // Deduplicate by lowercase name (keeping newest modifiedTime) so Drive & PC always match 1:1!
+      const folderMap = new Map();
+      const fileMap = new Map();
+      for (const f of all) {
+        const keyN = String(f.name || '').trim().toLowerCase();
+        if (!keyN) continue;
+        if (f.mimeType === GD_FOLDER_MIME) {
+          if (!folderMap.has(keyN)) folderMap.set(keyN, f);
+        } else {
+          const item = {
+            id: f.id,
+            name: f.name || 'Untitled',
+            ext: getExt(f.name),
+            mimeType: f.mimeType || '',
+            size: Number(f.size || 0),
+            modifiedTime: f.modifiedTime || '',
+            thumbnailLink: f.thumbnailLink || '',
+            hasThumbnail: Boolean(f.hasThumbnail)
+          };
+          const prev = fileMap.get(keyN);
+          if (!prev || (Date.parse(item.modifiedTime || '') || 0) >= (Date.parse(prev.modifiedTime || '') || 0)) {
+            fileMap.set(keyN, item);
+          }
+        }
+      }
+      const newFolders = Array.from(folderMap.values());
+      const newFiles = Array.from(fileMap.values());
 
       const newSig = makeFolderListSig(newFolders, newFiles);
       const candKey = `${cand.id}:${targetFolderId}`;
@@ -2845,7 +2861,7 @@ function init() {
     navigator.serviceWorker.addEventListener('controllerchange', () => {
       if (!reloaded) { reloaded = true; window.location.reload(); }
     });
-    navigator.serviceWorker.register('./sw.js?v=21').then((reg) => {
+    navigator.serviceWorker.register('./sw.js?v=22').then((reg) => {
       try { reg.update(); } catch (_) { }
     }).catch(() => { });
   }
