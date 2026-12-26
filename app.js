@@ -205,6 +205,9 @@ const state = {
   search: '',
   activeTab: 'files',
   thumbBlobCache: new Map(), // fileId -> objectURL
+  folderCache: new Map(), // accId:folderId -> { folders, files, sig }
+  mediaBlobCache: new Map(), // fileId -> { blob, mime, ts } (LRU max 10 for 0ms photo swipe!)
+  lastGridSig: '',
   viewerItems: [],
   viewerIndex: 0,
   activeBlobUrl: null,
@@ -605,20 +608,111 @@ function updatePoolPill() {
   }
 }
 
+function makeFolderListSig(folders, files) {
+  const fPart = (folders || []).map((f) => `${f.id}:${f.name}`).join('|');
+  const flPart = (files || []).map((f) => `${f.id}:${f.name}:${f.size}:${f.modifiedTime}`).join('|');
+  return `${fPart}##${flPart}##${state.lastVaultSig || ''}`;
+}
+
+/* ================= PERSISTENT INDEXEDDB THUMBNAIL CACHE (Instant <5ms Covers!) ================= */
+const ThumbDB = (() => {
+  let dbPromise = null;
+  function open() {
+    if (dbPromise) return dbPromise;
+    if (!('indexedDB' in window)) return Promise.resolve(null);
+    dbPromise = new Promise((resolve) => {
+      try {
+        const req = indexedDB.open('filehub_thumbs_v1', 1);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains('thumbs')) {
+            db.createObjectStore('thumbs');
+          }
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => resolve(null);
+      } catch (_) { resolve(null); }
+    });
+    return dbPromise;
+  }
+  return {
+    async get(key) {
+      const db = await open();
+      if (!db) return null;
+      return new Promise((resolve) => {
+        try {
+          const tx = db.transaction('thumbs', 'readonly');
+          const r = tx.objectStore('thumbs').get(key);
+          r.onsuccess = () => resolve(r.result || null);
+          r.onerror = () => resolve(null);
+        } catch (_) { resolve(null); }
+      });
+    },
+    async put(key, blob) {
+      const db = await open();
+      if (!db || !blob) return;
+      try {
+        const tx = db.transaction('thumbs', 'readwrite');
+        tx.objectStore('thumbs').put(blob, key);
+      } catch (_) { }
+    }
+  };
+})();
+
+function cacheMediaBlobLRU(fileId, blob, mime) {
+  if (!fileId || !blob || blob.size > 20 * 1024 * 1024) return;
+  if (state.mediaBlobCache.has(fileId)) state.mediaBlobCache.delete(fileId);
+  state.mediaBlobCache.set(fileId, { blob, mime, ts: Date.now() });
+  while (state.mediaBlobCache.size > 10) {
+    const oldest = state.mediaBlobCache.keys().next().value;
+    state.mediaBlobCache.delete(oldest);
+  }
+}
+
+function preloadAdjacentViewerImages() {
+  const acc = getActiveAccount();
+  if (!acc || !state.viewerItems || state.viewerItems.length <= 1) return;
+  const idxs = [
+    (state.viewerIndex + 1) % state.viewerItems.length,
+    (state.viewerIndex - 1 + state.viewerItems.length) % state.viewerItems.length,
+  ];
+  for (const idx of idxs) {
+    const f = state.viewerItems[idx];
+    if (!f || !IMAGE_EXTS.has(f.ext) || f.size > 12 * 1024 * 1024) continue;
+    if (state.mediaBlobCache.has(f.id)) continue;
+    const mime = mimeForExt(f.ext, 'image/jpeg');
+    gdFetch(acc, `${GD_FILES_URL}/${f.id}?alt=media`).then(async (r) => {
+      if (!r.ok) return;
+      const b = new Blob([await r.arrayBuffer()], { type: mime });
+      cacheMediaBlobLRU(f.id, b, mime);
+    }).catch(() => { });
+  }
+}
+
 async function loadCurrentFolder(showLoader = true) {
   const grid = $('files-grid');
   const statusEl = $('files-status');
-  if (showLoader) {
-    grid.innerHTML = '';
-    statusEl.innerHTML = `<div class="mv-loader"><div class="spinner"></div><div>${escapeHtml(t('loading'))}</div></div>`;
-    statusEl.classList.remove('hidden');
-  }
-
   let acc = getActiveAccount();
   if (!acc) {
     statusEl.textContent = 'No Google Drive connected yet. Connect Google Drive in PC File Hub first.';
     statusEl.classList.remove('hidden');
     return;
+  }
+
+  // INSTANT 0ms RENDER from in-memory folder cache if we've visited this folder before!
+  const curFid = state.folderStack.length ? state.folderStack[state.folderStack.length - 1].id : (acc.root_folder_id || 'root');
+  const cacheKey = `${acc.id}:${curFid}`;
+  const cachedEntry = state.folderCache.get(cacheKey);
+  if (cachedEntry && showLoader) {
+    state.folders = cachedEntry.folders;
+    state.files = cachedEntry.files;
+    statusEl.classList.add('hidden');
+    renderBreadcrumb();
+    renderFilesGrid();
+  } else if (showLoader) {
+    grid.innerHTML = '';
+    statusEl.innerHTML = `<div class="mv-loader"><div class="spinner"></div><div>${escapeHtml(t('loading'))}</div></div>`;
+    statusEl.classList.remove('hidden');
   }
 
   // Try active account, auto-failover to next healthy Drive if offline!
@@ -647,17 +741,21 @@ async function loadCurrentFolder(showLoader = true) {
       }
       updatePoolPill();
 
-      // Refresh live quota in background
-      gdFetch(cand, `${GD_ABOUT_URL}?fields=storageQuota`).then((r) => r.ok ? r.json() : null).then((qData) => {
-        if (qData && qData.storageQuota) {
-          cand.quota_used = Number(qData.storageQuota.usage || 0);
-          cand.quota_limit = Number(qData.storageQuota.limit || 0);
-        }
-      }).catch(() => { });
+      // Refresh live quota in background (throttled to once every 60s)
+      const nowMs = Date.now();
+      if (!cand._quotaTs || nowMs - cand._quotaTs > 60000) {
+        cand._quotaTs = nowMs;
+        gdFetch(cand, `${GD_ABOUT_URL}?fields=storageQuota`).then((r) => r.ok ? r.json() : null).then((qData) => {
+          if (qData && qData.storageQuota) {
+            cand.quota_used = Number(qData.storageQuota.usage || 0);
+            cand.quota_limit = Number(qData.storageQuota.limit || 0);
+          }
+        }).catch(() => { });
+      }
 
       const all = Array.isArray(data.files) ? data.files : [];
-      state.folders = all.filter((f) => f.mimeType === GD_FOLDER_MIME);
-      state.files = all.filter((f) => f.mimeType !== GD_FOLDER_MIME).map((f) => ({
+      const newFolders = all.filter((f) => f.mimeType === GD_FOLDER_MIME);
+      const newFiles = all.filter((f) => f.mimeType !== GD_FOLDER_MIME).map((f) => ({
         id: f.id,
         name: f.name || 'Untitled',
         ext: getExt(f.name),
@@ -668,9 +766,19 @@ async function loadCurrentFolder(showLoader = true) {
         hasThumbnail: Boolean(f.hasThumbnail)
       }));
 
+      const newSig = makeFolderListSig(newFolders, newFiles);
+      const candKey = `${cand.id}:${targetFolderId}`;
+      state.folderCache.set(candKey, { folders: newFolders, files: newFiles, sig: newSig });
+      state.folders = newFolders;
+      state.files = newFiles;
+
       statusEl.classList.add('hidden');
       renderBreadcrumb();
-      renderFilesGrid();
+      // Skip redundant DOM rebuild if nothing changed (prevents thumbnail flash & scroll jitter!)
+      if (!cachedEntry || newSig !== state.lastGridSig || !grid.childElementCount) {
+        state.lastGridSig = newSig;
+        renderFilesGrid();
+      }
       return;
     } catch (err) {
       lastErr = err;
@@ -960,12 +1068,24 @@ async function resolveFileThumbUrl(file) {
     return hdThumb;
   }
 
+  // 1b. Persistent phone IndexedDB cache (<5ms instant load for MP3 covers & video frames!)
+  const dbKey = `${file.id}_${file.modifiedTime || file.size || 0}`;
+  try {
+    const cachedBlob = await ThumbDB.get(dbKey);
+    if (cachedBlob instanceof Blob && cachedBlob.size >= 64) {
+      const url = URL.createObjectURL(cachedBlob);
+      state.thumbBlobCache.set(file.id, url);
+      return url;
+    }
+  } catch (_) { }
+
   // 2. Freshly uploaded image without thumbnailLink yet -> direct authenticated media preview (<= 10 MB)
   if (IMAGE_EXTS.has(file.ext) && file.size > 0 && file.size <= 10 * 1024 * 1024) {
     try {
       const r = await gdFetch(acc, `${GD_FILES_URL}/${file.id}?alt=media`);
       if (r.ok) {
         const b = new Blob([await r.arrayBuffer()], { type: mimeForExt(file.ext, 'image/jpeg') });
+        ThumbDB.put(dbKey, b);
         const url = URL.createObjectURL(b);
         state.thumbBlobCache.set(file.id, url);
         return url;
@@ -989,6 +1109,7 @@ async function resolveFileThumbUrl(file) {
           }
         }
         if (thumbUrl) {
+          fetch(thumbUrl).then((tr) => tr.blob()).then((tb) => ThumbDB.put(dbKey, tb)).catch(() => { });
           state.thumbBlobCache.set(file.id, thumbUrl);
           return thumbUrl;
         }
@@ -1017,6 +1138,7 @@ async function resolveFileThumbUrl(file) {
         const artBlob = extractId3AlbumArtBlob(buf);
         const verifiedUrl = await verifyImageBlobToObjectUrl(artBlob);
         if (verifiedUrl) {
+          if (artBlob) ThumbDB.put(dbKey, artBlob);
           state.thumbBlobCache.set(file.id, verifiedUrl);
           return verifiedUrl;
         }
@@ -1145,7 +1267,7 @@ function renderFilesGrid() {
           : (isAud
             ? `<span class="badge-audio"><svg viewBox="0 0 16 16" width="12" height="12" fill="#fff"><path d="M11 2v8.2a2.6 2.6 0 1 1-1.6-2.4V4.5L6 5.4v5.8a2.6 2.6 0 1 1-1.6-2.4V3.5L11 2z"/></svg></span>`
             : '');
-        box.innerHTML = `<div class="tile-media-frame"><img class="tile-img" src="${url}" alt="" referrerpolicy="no-referrer" loading="lazy" />${badgeHtml}</div>`;
+        box.innerHTML = `<div class="tile-media-frame"><img class="tile-img" src="${url}" alt="" referrerpolicy="no-referrer" loading="lazy" decoding="async" />${badgeHtml}</div>`;
         const frameEl = box.querySelector('.tile-media-frame');
         const imgEl = box.querySelector('img');
         if (privBadge && frameEl) frameEl.appendChild(privBadge);
@@ -1432,14 +1554,17 @@ async function renderCurrentViewerItem() {
   try {
     if (IMAGE_EXTS.has(file.ext)) {
       const mime = mimeForExt(file.ext, 'image/jpeg');
-      const blob = await gdDownloadBlobWithProgress(acc, file, mime, updateStageProg);
+      const cached = state.mediaBlobCache.get(file.id);
+      const blob = cached ? cached.blob : await gdDownloadBlobWithProgress(acc, file, mime, updateStageProg);
       if (viewerReqId !== state._viewerReqSeq) return;
+      cacheMediaBlobLRU(file.id, blob, mime);
       const url = URL.createObjectURL(blob);
       state.activeBlobUrl = url;
       state.activeBlob = blob;
       state.activeBlobFile = file;
       if (saveBtn) saveBtn.disabled = false;
-      stage.innerHTML = `<img src="${url}" alt="${escapeHtml(file.name)}" />`;
+      stage.innerHTML = `<img src="${url}" alt="${escapeHtml(file.name)}" decoding="async" />`;
+      preloadAdjacentViewerImages();
     } else if (VIDEO_EXTS.has(file.ext)) {
       // Pause background mini music bar so video & music never play over each other!
       const bgAud = $('mini-audio-el');
@@ -1447,8 +1572,10 @@ async function renderCurrentViewerItem() {
         try { bgAud.pause(); updateMiniAudioPlayBtn(); } catch (_) { }
       }
       const mime = mimeForExt(file.ext, 'video/mp4');
-      const blob = await gdDownloadBlobWithProgress(acc, file, mime, updateStageProg);
+      const cached = state.mediaBlobCache.get(file.id);
+      const blob = cached ? cached.blob : await gdDownloadBlobWithProgress(acc, file, mime, updateStageProg);
       if (viewerReqId !== state._viewerReqSeq) return;
+      cacheMediaBlobLRU(file.id, blob, mime);
       const url = URL.createObjectURL(blob);
       state.activeBlobUrl = url;
       state.activeBlob = blob;
@@ -2684,7 +2811,7 @@ function init() {
     navigator.serviceWorker.addEventListener('controllerchange', () => {
       if (!reloaded) { reloaded = true; window.location.reload(); }
     });
-    navigator.serviceWorker.register('./sw.js?v=18').then((reg) => {
+    navigator.serviceWorker.register('./sw.js?v=19').then((reg) => {
       try { reg.update(); } catch (_) { }
     }).catch(() => { });
   }
@@ -2775,10 +2902,12 @@ function init() {
   $('btn-cloud-pool').addEventListener('click', openDriveSwitcherSheet);
   $('btn-profile-avatar').addEventListener('click', openProfileSheet);
 
+  let searchDeb = null;
   $('inp-search').addEventListener('input', (e) => {
     state.search = e.target.value;
     $('btn-search-clear').classList.toggle('hidden', !state.search);
-    renderFilesGrid();
+    clearTimeout(searchDeb);
+    searchDeb = setTimeout(() => renderFilesGrid(), 90);
   });
   $('btn-search-clear').addEventListener('click', () => {
     state.search = '';
@@ -2787,6 +2916,8 @@ function init() {
     renderFilesGrid();
   });
   $('btn-refresh').addEventListener('click', async () => {
+    state.folderCache.clear();
+    state.lastGridSig = '';
     for (const u of state.thumbBlobCache.values()) {
       if (typeof u === 'string' && u.startsWith('blob:')) {
         try { URL.revokeObjectURL(u); } catch (_) { }
