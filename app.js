@@ -4,7 +4,7 @@
    Zero secrets bundled; authenticates live against /general/users.json.
    ========================================================================== */
 
-const PWA_APP_VERSION = 25;
+const PWA_APP_VERSION = 26;
 const FB_BASE = 'https://lokbdey-939bc-default-rtdb.asia-southeast1.firebasedatabase.app';
 const GD_TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const GD_FILES_URL = 'https://www.googleapis.com/drive/v3/files';
@@ -316,7 +316,7 @@ function applyLanguage(lang) {
   $('lbl-password').textContent = t('lbl_password');
   $('btn-login').textContent = t('btn_login');
   $('login-foot').textContent = t('login_foot');
-  $('inp-search').placeholder = t('search_ph');
+  if ($('inp-search')) $('inp-search').placeholder = t('search_ph');
   $('btn-nav-back').textContent = t('back');
   $('lbl-chat-hdr').textContent = t('chat_hdr');
   $('lbl-team-hdr').textContent = t('team_hdr');
@@ -2862,7 +2862,7 @@ function init() {
     navigator.serviceWorker.addEventListener('controllerchange', () => {
       if (!reloaded) { reloaded = true; window.location.reload(); }
     });
-    navigator.serviceWorker.register('./sw.js?v=25').then((reg) => {
+    navigator.serviceWorker.register('./sw.js?v=26').then((reg) => {
       try { reg.update(); } catch (_) { }
     }).catch(() => { });
   }
@@ -2972,18 +2972,22 @@ function init() {
   $('btn-profile-avatar').addEventListener('click', openProfileSheet);
 
   let searchDeb = null;
-  $('inp-search').addEventListener('input', (e) => {
-    state.search = e.target.value;
-    $('btn-search-clear').classList.toggle('hidden', !state.search);
-    clearTimeout(searchDeb);
-    searchDeb = setTimeout(() => renderFilesGrid(), 90);
-  });
-  $('btn-search-clear').addEventListener('click', () => {
-    state.search = '';
-    $('inp-search').value = '';
-    $('btn-search-clear').classList.add('hidden');
-    renderFilesGrid();
-  });
+  if ($('inp-search')) {
+    $('inp-search').addEventListener('input', (e) => {
+      state.search = e.target.value;
+      if ($('btn-search-clear')) $('btn-search-clear').classList.toggle('hidden', !state.search);
+      clearTimeout(searchDeb);
+      searchDeb = setTimeout(() => renderFilesGrid(), 90);
+    });
+  }
+  if ($('btn-search-clear')) {
+    $('btn-search-clear').addEventListener('click', () => {
+      state.search = '';
+      if ($('inp-search')) $('inp-search').value = '';
+      $('btn-search-clear').classList.add('hidden');
+      renderFilesGrid();
+    });
+  }
   $('btn-refresh').addEventListener('click', async () => {
     if (await checkPwaSelfUpdate()) return;
     state.folderCache.clear();
