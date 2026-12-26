@@ -1229,10 +1229,20 @@ async function recordItemOwner(itemName, driveId = '') {
   const parts = state.folderStack.slice(1).map((s) => s.name).filter(Boolean);
   parts.push(itemName);
   const rel = parts.join('/').toLowerCase();
-  if (rel) owners[`lan_${encodeBase64UrlUtf8(rel)}`] = state.user.username;
+  const patch = { item_owners: owners };
+  if (rel) {
+    const lanKey = `lan_${encodeBase64UrlUtf8(rel)}`;
+    owners[lanKey] = state.user.username;
+    const tombs = Object.assign({}, (state.vault && state.vault.mirror_tombstones) || {});
+    if (tombs[lanKey]) {
+      delete tombs[lanKey];
+      if (state.vault) state.vault.mirror_tombstones = tombs;
+      patch.mirror_tombstones = tombs;
+    }
+  }
   if (state.vault) state.vault.item_owners = owners;
   try {
-    await fbPatch('/general/image_tabs/file_vault__dot__json.json', { item_owners: owners });
+    await fbPatch('/general/image_tabs/file_vault__dot__json.json', patch);
   } catch (_) {}
 }
 
@@ -2066,7 +2076,7 @@ function init() {
     navigator.serviceWorker.addEventListener('controllerchange', () => {
       if (!reloaded) { reloaded = true; window.location.reload(); }
     });
-    navigator.serviceWorker.register('./sw.js?v=10').then((reg) => {
+    navigator.serviceWorker.register('./sw.js?v=11').then((reg) => {
       try { reg.update(); } catch (_) { }
     }).catch(() => { });
   }
