@@ -11,11 +11,25 @@
   <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
   <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png" />
   <title>File Hub — General 2026</title>
-  <link rel="stylesheet" href="./styles.css?v=12" />
+  <link rel="stylesheet" href="./styles.css?v=13" />
 </head>
 <body>
   <!-- LOGIN SCREEN -->
   <section id="login-screen" class="login-screen">
+    <!-- Top Install Banner on Login Screen (instant 1-tap Add to Home before even signing in!) -->
+    <div id="login-install-banner" class="install-banner login-install-top hidden">
+      <div class="install-banner-left">
+        <img src="./icon-192.png" alt="" class="install-banner-icon" />
+        <div class="install-banner-txt">
+          <div class="install-banner-title" id="login-install-title">Install File Hub App</div>
+          <div class="install-banner-sub" id="login-install-sub">1-tap Home Screen access</div>
+        </div>
+      </div>
+      <div class="install-banner-actions">
+        <button id="btn-login-install" class="btn-install-now" type="button">Add</button>
+      </div>
+    </div>
+
     <div class="login-lang-row">
       <button class="lang-btn" data-lang="km">KM</button>
       <button class="lang-btn" data-lang="en">EN</button>
@@ -54,8 +68,7 @@
         <div id="login-error" class="login-error hidden"></div>
         <button type="submit" id="btn-login" class="btn-primary-login">Sign In</button>
       </form>
-      <button type="button" id="btn-login-install" class="btn-install-login hidden">📲 Install App to Home Screen</button>
-      <div class="login-foot" id="login-foot">Synced live with PC File Hub &amp; Google Drive Cloud Pool · v12</div>
+      <div class="login-foot" id="login-foot">Synced live with PC File Hub &amp; Google Drive Cloud Pool · v13</div>
     </div>
   </section>
 
@@ -258,6 +271,6 @@
   <!-- TOAST -->
   <div id="toast" class="toast hidden"></div>
 
-  <script src="./app.js?v=12"></script>
+  <script src="./app.js?v=13"></script>
 </body>
 </html>

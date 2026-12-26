@@ -311,7 +311,9 @@ function applyLanguage(lang) {
   $('lbl-team-hdr').textContent = t('team_hdr');
   $('inp-chat-msg').placeholder = t('msg_ph');
   if ($('mv-save-phone')) $('mv-save-phone').textContent = `💾 ${t('save_phone')}`;
-  if ($('btn-login-install')) $('btn-login-install').textContent = `📲 ${t('install_btn')}`;
+  if ($('login-install-title')) $('login-install-title').textContent = t('install_title');
+  if ($('login-install-sub')) $('login-install-sub').textContent = t('install_sub');
+  if ($('btn-login-install')) $('btn-login-install').textContent = t('install_add');
   if ($('install-banner-title')) $('install-banner-title').textContent = t('install_title');
   if ($('install-banner-sub')) $('install-banner-sub').textContent = t('install_sub');
   if ($('btn-install-now')) $('btn-install-now').textContent = t('install_add');
@@ -1083,7 +1085,9 @@ async function openMediaViewer(file, currentList) {
   viewer.classList.remove('hidden');
   nav.classList.toggle('hidden', state.viewerItems.length <= 1);
   if ($('mv-save-phone')) $('mv-save-phone').textContent = `💾 ${t('save_phone')}`;
-  if ($('btn-login-install')) $('btn-login-install').textContent = `📲 ${t('install_btn')}`;
+  if ($('login-install-title')) $('login-install-title').textContent = t('install_title');
+  if ($('login-install-sub')) $('login-install-sub').textContent = t('install_sub');
+  if ($('btn-login-install')) $('btn-login-install').textContent = t('install_add');
   if ($('install-banner-title')) $('install-banner-title').textContent = t('install_title');
   if ($('install-banner-sub')) $('install-banner-sub').textContent = t('install_sub');
   if ($('btn-install-now')) $('btn-install-now').textContent = t('install_add');
@@ -1666,10 +1670,10 @@ function detectPhoneKind() {
 
 function updateInstallUi() {
   const installed = isInstalledApp();
-  const loginBtn = $('btn-login-install');
+  const loginBanner = $('login-install-banner');
   const banner = $('install-banner');
-  if (loginBtn) {
-    loginBtn.classList.toggle('hidden', installed);
+  if (loginBanner) {
+    loginBanner.classList.toggle('hidden', installed);
   }
   if (banner) {
     banner.classList.toggle('hidden', installed || state.installDismissed);
@@ -2232,7 +2236,7 @@ function init() {
     navigator.serviceWorker.addEventListener('controllerchange', () => {
       if (!reloaded) { reloaded = true; window.location.reload(); }
     });
-    navigator.serviceWorker.register('./sw.js?v=12').then((reg) => {
+    navigator.serviceWorker.register('./sw.js?v=13').then((reg) => {
       try { reg.update(); } catch (_) { }
     }).catch(() => { });
   }
