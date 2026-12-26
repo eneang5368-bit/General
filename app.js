@@ -221,6 +221,13 @@ const state = {
   lastVaultSig: '',
   deferredInstallPrompt: null,
   installDismissed: false,
+  miniAudioItems: [],
+  miniAudioIndex: -1,
+  miniAudioFile: null,
+  miniAudioBlobUrl: null,
+  miniAudioCoverUrl: null,
+  miniAudioSeeking: false,
+  miniAudioReqSeq: 0,
 };
 
 function t(key) {
@@ -973,8 +980,10 @@ function renderFilesGrid() {
     const rule = getPrivacyRule(file, false);
     const isVid = VIDEO_EXTS.has(file.ext);
     const isAud = AUDIO_EXTS.has(file.ext);
+    const isPlayingAud = Boolean(isAud && state.miniAudioFile && state.miniAudioFile.id === file.id);
     const card = document.createElement('div');
-    card.className = 'file-card';
+    card.className = `file-card${isPlayingAud ? ' playing-card' : ''}`;
+    card.dataset.fileId = file.id;
     card.innerHTML = `
       <div class="tile-thumb-box" data-fid="${escapeHtml(file.id)}">
         ${makeFileIconSvg(file.ext)}
@@ -987,7 +996,15 @@ function renderFilesGrid() {
       e.stopPropagation();
       openItemActionsSheet(file, false);
     });
-    card.addEventListener('click', () => openMediaViewer(file, visFiles));
+    card.addEventListener('click', () => {
+      if (isAud) {
+        const audioList = visFiles.filter((f) => AUDIO_EXTS.has(f.ext));
+        playAudioInMiniBar(file, audioList);
+      } else {
+        const nonAudioList = visFiles.filter((f) => !AUDIO_EXTS.has(f.ext));
+        openMediaViewer(file, nonAudioList);
+      }
+    });
     frag.appendChild(card);
 
     if (file.thumbnailLink || IMAGE_EXTS.has(file.ext) || isVid || file.ext === 'MP3') {
@@ -1030,6 +1047,170 @@ function renderFilesGrid() {
       }));
     }
   })();
+}
+
+/* ================= FLOATING MINI MUSIC PLAYER BAR ================= */
+function fmtAudioTime(sec) {
+  const s = Math.max(0, Math.floor(Number(sec) || 0));
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return `${m}:${r < 10 ? '0' : ''}${r}`;
+}
+
+function highlightPlayingAudioCard() {
+  const curId = state.miniAudioFile ? state.miniAudioFile.id : '';
+  document.querySelectorAll('#files-grid .file-card').forEach((c) => {
+    c.classList.toggle('playing-card', Boolean(curId && c.dataset.fileId === curId));
+  });
+}
+
+function stopMiniAudioBar() {
+  state.miniAudioReqSeq++;
+  const audio = $('mini-audio-el');
+  if (audio) {
+    try {
+      audio.pause();
+      audio.muted = true;
+      audio.currentTime = 0;
+      audio.removeAttribute('src');
+      audio.load();
+    } catch (_) { }
+  }
+  if (state.miniAudioBlobUrl) {
+    try { URL.revokeObjectURL(state.miniAudioBlobUrl); } catch (_) { }
+    state.miniAudioBlobUrl = null;
+  }
+  if (state.miniAudioCoverUrl) {
+    try { URL.revokeObjectURL(state.miniAudioCoverUrl); } catch (_) { }
+    state.miniAudioCoverUrl = null;
+  }
+  state.miniAudioFile = null;
+  state.miniAudioIndex = -1;
+  state.miniAudioItems = [];
+  if ($('mini-audio-wrap')) $('mini-audio-wrap').classList.add('hidden');
+  document.body.classList.remove('has-mini-audio');
+  highlightPlayingAudioCard();
+}
+
+function updateMiniAudioPlayBtn() {
+  const audio = $('mini-audio-el');
+  const btn = $('mini-audio-play');
+  if (!btn || !audio) return;
+  btn.textContent = audio.paused ? '▶' : '❚❚';
+}
+
+async function playAudioInMiniBar(file, audioList) {
+  const wrap = $('mini-audio-wrap');
+  const audio = $('mini-audio-el');
+  if (!wrap || !audio || !file) return;
+
+  // Tapping the same active track toggles Play / Pause immediately
+  if (state.miniAudioFile && state.miniAudioFile.id === file.id && state.miniAudioBlobUrl) {
+    if (audio.paused) {
+      audio.muted = false;
+      audio.play().catch(() => { });
+    } else {
+      audio.pause();
+    }
+    updateMiniAudioPlayBtn();
+    return;
+  }
+
+  const seq = ++state.miniAudioReqSeq;
+  state.miniAudioItems = Array.isArray(audioList) && audioList.length ? audioList : [file];
+  state.miniAudioIndex = Math.max(0, state.miniAudioItems.findIndex((f) => f.id === file.id));
+  state.miniAudioFile = file;
+
+  wrap.classList.remove('hidden');
+  document.body.classList.add('has-mini-audio');
+  highlightPlayingAudioCard();
+
+  const hasMulti = state.miniAudioItems.length > 1;
+  if ($('mini-audio-prev')) $('mini-audio-prev').classList.toggle('hidden', !hasMulti);
+  if ($('mini-audio-next')) $('mini-audio-next').classList.toggle('hidden', !hasMulti);
+
+  $('mini-audio-title').textContent = file.name.replace(/\.[^.]+$/, '') || file.name;
+  $('mini-audio-time').textContent = 'Loading...';
+  $('mini-audio-seek').value = '0';
+  $('mini-audio-play').textContent = '…';
+
+  const cachedThumb = state.thumbBlobCache.get(file.id) || null;
+  $('mini-audio-cover').innerHTML = cachedThumb
+    ? `<img src="${cachedThumb}" alt="" referrerpolicy="no-referrer" />`
+    : '🎵';
+
+  try {
+    audio.pause();
+    audio.muted = false;
+  } catch (_) { }
+
+  const acc = getActiveAccount();
+  if (!acc) return;
+
+  try {
+    const r = await gdFetch(acc, `${GD_FILES_URL}/${file.id}?alt=media`);
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const buf = await r.arrayBuffer();
+    if (seq !== state.miniAudioReqSeq) return; // User switched track or closed while downloading
+
+    const mime = mimeForExt(file.ext, 'audio/mpeg');
+    const blob = new Blob([buf], { type: mime });
+    const url = URL.createObjectURL(blob);
+
+    if (state.miniAudioBlobUrl) {
+      try { URL.revokeObjectURL(state.miniAudioBlobUrl); } catch (_) { }
+    }
+    state.miniAudioBlobUrl = url;
+
+    // Extract ID3 album art if not already cached
+    let coverForSession = cachedThumb;
+    if (!cachedThumb && file.ext === 'MP3') {
+      const art = extractId3AlbumArtBlob(buf);
+      if (art) {
+        if (state.miniAudioCoverUrl) {
+          try { URL.revokeObjectURL(state.miniAudioCoverUrl); } catch (_) { }
+        }
+        state.miniAudioCoverUrl = URL.createObjectURL(art);
+        coverForSession = state.miniAudioCoverUrl;
+        $('mini-audio-cover').innerHTML = `<img src="${state.miniAudioCoverUrl}" alt="" />`;
+      }
+    }
+
+    audio.src = url;
+    audio.muted = false;
+    audio.load();
+    await audio.play().catch(() => { });
+    updateMiniAudioPlayBtn();
+
+    // Update iOS / Android Lock Screen Media Controls
+    if ('mediaSession' in navigator) {
+      try {
+        navigator.mediaSession.metadata = new MediaMetadata({
+          title: file.name.replace(/\.[^.]+$/, '') || file.name,
+          artist: 'File Hub · General 2026',
+          artwork: coverForSession ? [{ src: coverForSession, sizes: '256x256', type: 'image/jpeg' }] : []
+        });
+        navigator.mediaSession.setActionHandler('play', () => { audio.play().catch(() => { }); updateMiniAudioPlayBtn(); });
+        navigator.mediaSession.setActionHandler('pause', () => { audio.pause(); updateMiniAudioPlayBtn(); });
+        navigator.mediaSession.setActionHandler('previoustrack', hasMulti ? () => stepMiniAudio(-1) : null);
+        navigator.mediaSession.setActionHandler('nexttrack', hasMulti ? () => stepMiniAudio(1) : null);
+      } catch (_) { }
+    }
+  } catch (err) {
+    if (seq !== state.miniAudioReqSeq) return;
+    $('mini-audio-time').textContent = 'Error';
+    $('mini-audio-play').textContent = '▶';
+    toast(`Audio error: ${err.message}`);
+  }
+}
+
+function stepMiniAudio(delta) {
+  if (!state.miniAudioItems || state.miniAudioItems.length <= 1) return;
+  const nextIdx = (state.miniAudioIndex + delta + state.miniAudioItems.length) % state.miniAudioItems.length;
+  const nextFile = state.miniAudioItems[nextIdx];
+  if (nextFile) {
+    playAudioInMiniBar(nextFile, state.miniAudioItems);
+  }
 }
 
 /* ================= FULLSCREEN MEDIA LIGHTBOX ================= */
@@ -1121,6 +1302,11 @@ async function renderCurrentViewerItem() {
       if (saveBtn) saveBtn.disabled = false;
       stage.innerHTML = `<img src="${url}" alt="${escapeHtml(file.name)}" />`;
     } else if (VIDEO_EXTS.has(file.ext)) {
+      // Pause background mini music bar so video & music never play over each other!
+      const bgAud = $('mini-audio-el');
+      if (bgAud && !bgAud.paused) {
+        try { bgAud.pause(); updateMiniAudioPlayBtn(); } catch (_) { }
+      }
       const r = await gdFetch(acc, `${GD_FILES_URL}/${file.id}?alt=media`);
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       const mime = mimeForExt(file.ext, 'video/mp4');
@@ -1639,6 +1825,7 @@ function openProfileSheet() {
       });
     }
     root.querySelector('#btn-logout').addEventListener('click', () => {
+      stopMiniAudioBar();
       localStorage.removeItem('fh_saved_user');
       clearInterval(state.chatPollTimer);
       state.user = null;
@@ -2254,10 +2441,62 @@ function init() {
     navigator.serviceWorker.addEventListener('controllerchange', () => {
       if (!reloaded) { reloaded = true; window.location.reload(); }
     });
-    navigator.serviceWorker.register('./sw.js?v=14').then((reg) => {
+    navigator.serviceWorker.register('./sw.js?v=15').then((reg) => {
       try { reg.update(); } catch (_) { }
     }).catch(() => { });
   }
+
+  // Wire Floating Mini Music Player Controls
+  const miniAudioEl = $('mini-audio-el');
+  const miniSeek = $('mini-audio-seek');
+  if (miniAudioEl) {
+    miniAudioEl.addEventListener('play', updateMiniAudioPlayBtn);
+    miniAudioEl.addEventListener('pause', updateMiniAudioPlayBtn);
+    miniAudioEl.addEventListener('ended', () => {
+      updateMiniAudioPlayBtn();
+      if (miniSeek) miniSeek.value = '0';
+      if ($('mini-audio-time')) $('mini-audio-time').textContent = `0:00 / ${fmtAudioTime(miniAudioEl.duration)}`;
+    });
+    miniAudioEl.addEventListener('loadedmetadata', () => {
+      if ($('mini-audio-time')) $('mini-audio-time').textContent = `${fmtAudioTime(miniAudioEl.currentTime)} / ${fmtAudioTime(miniAudioEl.duration)}`;
+    });
+    miniAudioEl.addEventListener('timeupdate', () => {
+      if (state.miniAudioSeeking) return;
+      const dur = miniAudioEl.duration || 0;
+      const cur = miniAudioEl.currentTime || 0;
+      if ($('mini-audio-time')) $('mini-audio-time').textContent = `${fmtAudioTime(cur)} / ${fmtAudioTime(dur)}`;
+      if (miniSeek && dur > 0) miniSeek.value = String(Math.round((cur / dur) * 1000));
+    });
+  }
+  if (miniSeek && miniAudioEl) {
+    miniSeek.addEventListener('input', () => {
+      state.miniAudioSeeking = true;
+      const dur = miniAudioEl.duration || 0;
+      if (dur > 0 && $('mini-audio-time')) {
+        const previewT = (Number(miniSeek.value) / 1000) * dur;
+        $('mini-audio-time').textContent = `${fmtAudioTime(previewT)} / ${fmtAudioTime(dur)}`;
+      }
+    });
+    miniSeek.addEventListener('change', () => {
+      const dur = miniAudioEl.duration || 0;
+      if (dur > 0) miniAudioEl.currentTime = (Number(miniSeek.value) / 1000) * dur;
+      state.miniAudioSeeking = false;
+    });
+  }
+  if ($('mini-audio-play') && miniAudioEl) {
+    $('mini-audio-play').addEventListener('click', () => {
+      if (miniAudioEl.paused) {
+        miniAudioEl.muted = false;
+        miniAudioEl.play().catch(() => { });
+      } else {
+        miniAudioEl.pause();
+      }
+      updateMiniAudioPlayBtn();
+    });
+  }
+  if ($('mini-audio-prev')) $('mini-audio-prev').addEventListener('click', () => stepMiniAudio(-1));
+  if ($('mini-audio-next')) $('mini-audio-next').addEventListener('click', () => stepMiniAudio(1));
+  if ($('mini-audio-close')) $('mini-audio-close').addEventListener('click', stopMiniAudioBar);
 
   // Capture Android / Chrome / Edge / Samsung Internet 1-tap Install prompt
   window.addEventListener('beforeinstallprompt', (e) => {

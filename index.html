@@ -11,7 +11,7 @@
   <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
   <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png" />
   <title>File Hub — General 2026</title>
-  <link rel="stylesheet" href="./styles.css?v=14" />
+  <link rel="stylesheet" href="./styles.css?v=15" />
 </head>
 <body>
   <!-- LOGIN SCREEN -->
@@ -68,7 +68,7 @@
         <div id="login-error" class="login-error hidden"></div>
         <button type="submit" id="btn-login" class="btn-primary-login">Sign In</button>
       </form>
-      <div class="login-foot" id="login-foot">Synced live with PC File Hub &amp; Google Drive Cloud Pool · v14</div>
+      <div class="login-foot" id="login-foot">Synced live with PC File Hub &amp; Google Drive Cloud Pool · v15</div>
     </div>
   </section>
 
@@ -197,6 +197,27 @@
       <div id="team-list" class="team-list"></div>
     </main>
 
+    <!-- FLOATING MINI MUSIC PLAYER BAR (Spotify / Apple Music style above bottom dock) -->
+    <div id="mini-audio-wrap" class="mini-audio-wrap hidden" role="region" aria-label="Music Player">
+      <div class="mini-audio-bar">
+        <div class="mini-audio-cover" id="mini-audio-cover">🎵</div>
+        <div class="mini-audio-info">
+          <div class="mini-audio-top-row">
+            <div class="mini-audio-title" id="mini-audio-title">Track</div>
+            <div class="mini-audio-time" id="mini-audio-time">0:00 / 0:00</div>
+          </div>
+          <input id="mini-audio-seek" class="mini-audio-seek" type="range" min="0" max="1000" value="0" aria-label="Seek" />
+        </div>
+        <div class="mini-audio-ctrls">
+          <button id="mini-audio-prev" class="mini-ctrl-btn" type="button" aria-label="Previous">⏮</button>
+          <button id="mini-audio-play" class="mini-play-btn" type="button" aria-label="Play or Pause">▶</button>
+          <button id="mini-audio-next" class="mini-ctrl-btn" type="button" aria-label="Next">⏭</button>
+          <button id="mini-audio-close" class="mini-ctrl-btn close" type="button" aria-label="Close">✕</button>
+        </div>
+      </div>
+      <audio id="mini-audio-el" preload="auto" playsinline></audio>
+    </div>
+
     <!-- FLOATING DARK-NAVY BOTTOM NAV BAR (Matches Mockup 1:1) -->
     <nav class="bottom-nav-wrap" aria-label="Primary Navigation">
       <div class="bottom-nav">
@@ -271,6 +292,6 @@
   <!-- TOAST -->
   <div id="toast" class="toast hidden"></div>
 
-  <script src="./app.js?v=14"></script>
+  <script src="./app.js?v=15"></script>
 </body>
 </html>
