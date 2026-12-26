@@ -1359,7 +1359,7 @@ async function renderCurrentViewerItem() {
           <button class="mv-dl-cta" id="mv-card-dl" type="button">⬇ ${escapeHtml(t('save_phone'))}</button>
         </div>
       `;
-      $('mv-card-dl').addEventListener('click', () => downloadOrShareFile(file, true));
+      $('mv-card-dl').addEventListener('click', () => downloadOrShareFile(file, false));
     }
   } catch (err) {
     if (saveBtn) saveBtn.disabled = false;
@@ -1371,7 +1371,7 @@ async function renderCurrentViewerItem() {
         <button class="mv-dl-cta" id="mv-card-dl" type="button">⬇ ${escapeHtml(t('save_phone'))}</button>
       </div>
     `;
-    $('mv-card-dl').addEventListener('click', () => downloadOrShareFile(file, true));
+    $('mv-card-dl').addEventListener('click', () => downloadOrShareFile(file, false));
   }
 }
 
@@ -2441,7 +2441,7 @@ function init() {
     navigator.serviceWorker.addEventListener('controllerchange', () => {
       if (!reloaded) { reloaded = true; window.location.reload(); }
     });
-    navigator.serviceWorker.register('./sw.js?v=15').then((reg) => {
+    navigator.serviceWorker.register('./sw.js?v=16').then((reg) => {
       try { reg.update(); } catch (_) { }
     }).catch(() => { });
   }
@@ -2595,11 +2595,11 @@ function init() {
   });
   $('mv-download').addEventListener('click', () => {
     const f = state.viewerItems[state.viewerIndex];
-    if (f) downloadOrShareFile(f, true);
+    if (f) downloadOrShareFile(f, false);
   });
   $('mv-save-phone').addEventListener('click', () => {
     const f = state.viewerItems[state.viewerIndex];
-    if (f) downloadOrShareFile(f, true);
+    if (f) downloadOrShareFile(f, false);
   });
   $('mv-more').addEventListener('click', () => {
     const f = state.viewerItems[state.viewerIndex];
