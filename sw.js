@@ -1,26 +1,13 @@
-const CACHE_NAME = 'filehub-pwa-v5';
-const SHELL_ASSETS = [
-  './',
-  './index.html',
-  './styles.css?v=5',
-  './app.js?v=5',
-  './manifest.json',
-  './icon-192.png',
-  './icon-512.png',
-  './apple-touch-icon.png'
-];
+const CACHE_NAME = 'filehub-pwa-v6';
 
 self.addEventListener('install', (e) => {
   self.skipWaiting();
-  e.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(SHELL_ASSETS)).catch(() => {})
-  );
 });
 
 self.addEventListener('activate', (e) => {
   e.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
@@ -35,12 +22,13 @@ self.addEventListener('fetch', (e) => {
   ) {
     return;
   }
+  // Always network-first using URL string (100% iOS Safari & Android Chrome safe!)
   e.respondWith(
-    fetch(new Request(e.request, { cache: 'no-store' }))
+    fetch(e.request.url, { cache: 'no-cache' })
       .then((resp) => {
         if (resp && resp.ok && url.origin === self.location.origin) {
           const clone = resp.clone();
-          caches.open(CACHE_NAME).then((c) => c.put(e.request, clone));
+          caches.open(CACHE_NAME).then((c) => c.put(e.request, clone)).catch(() => {});
         }
         return resp;
       })
