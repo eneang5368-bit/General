@@ -49,6 +49,7 @@ const I18N = {
     msg_ph: 'Type a message...',
     back: '← Back',
     download: 'Download / Save',
+    save_phone: 'Save to Phone',
     share: 'Share',
     rename: 'Rename',
     privacy: 'Access Permissions',
@@ -99,6 +100,7 @@ const I18N = {
     msg_ph: 'សរសេរសារ...',
     back: '← ត្រឡប់',
     download: 'ទាញយក / រក្សាទុក',
+    save_phone: 'រក្សាទុកចូលទូរស័ព្ទ',
     share: 'ចែករំលែក (Share)',
     rename: 'ប្ដូរឈ្មោះ',
     privacy: 'កំណត់សិទ្ធិមើល',
@@ -149,6 +151,7 @@ const I18N = {
     msg_ph: '输入消息...',
     back: '← 返回',
     download: '下载 / 保存',
+    save_phone: '保存到手机',
     share: '分享',
     rename: '重命名',
     privacy: '访问权限',
@@ -190,6 +193,8 @@ const state = {
   viewerItems: [],
   viewerIndex: 0,
   activeBlobUrl: null,
+  activeBlob: null,
+  activeBlobFile: null,
   chatRooms: {},
   chatMeta: {},
   chatActiveRoomId: null,
@@ -286,6 +291,7 @@ function applyLanguage(lang) {
   $('lbl-chat-hdr').textContent = t('chat_hdr');
   $('lbl-team-hdr').textContent = t('team_hdr');
   $('inp-chat-msg').placeholder = t('msg_ph');
+  if ($('mv-save-phone')) $('mv-save-phone').textContent = `💾 ${t('save_phone')}`;
   document.querySelectorAll('[data-i18n]').forEach((el) => {
     el.textContent = t(el.dataset.i18n);
   });
@@ -667,48 +673,128 @@ function extractId3AlbumArtBlob(buf) {
   return null;
 }
 
+function mimeForExt(ext, fallback = 'application/octet-stream') {
+  const e = String(ext || '').toUpperCase();
+  const map = {
+    JPG: 'image/jpeg', JPEG: 'image/jpeg', JFIF: 'image/jpeg', JPE: 'image/jpeg',
+    PNG: 'image/png', WEBP: 'image/webp', GIF: 'image/gif', BMP: 'image/bmp', SVG: 'image/svg+xml',
+    HEIC: 'image/heic', HEIF: 'image/heif', AVIF: 'image/avif',
+    MP4: 'video/mp4', M4V: 'video/mp4', MOV: 'video/quicktime', WEBM: 'video/webm',
+    MKV: 'video/x-matroska', AVI: 'video/x-msvideo', WMV: 'video/x-ms-wmv', '3GP': 'video/3gpp',
+    MP3: 'audio/mpeg', M4A: 'audio/mp4', AAC: 'audio/aac', WAV: 'audio/wav',
+    OGG: 'audio/ogg', FLAC: 'audio/flac', OPUS: 'audio/opus', PDF: 'application/pdf',
+  };
+  return map[e] || fallback;
+}
+
+function phoneSafeFilename(name, ext) {
+  const s = String(name || 'file');
+  const e = String(ext || '').toUpperCase();
+  // iOS Photos rejects .jfif extension during Share -> Save Image; map to .jpg seamlessly!
+  if (e === 'JFIF' || e === 'JPE') {
+    return s.replace(/\.(jfif|jpe)$/i, '.jpg');
+  }
+  return s;
+}
+
+function captureVideoBlobThumbnail(blob) {
+  return new Promise((resolve) => {
+    try {
+      const url = URL.createObjectURL(blob);
+      const vid = document.createElement('video');
+      vid.muted = true;
+      vid.playsInline = true;
+      vid.preload = 'metadata';
+      let done = false;
+      const finish = (res) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        try { vid.pause(); vid.removeAttribute('src'); vid.load(); } catch (_) {}
+        URL.revokeObjectURL(url);
+        resolve(res);
+      };
+      const timer = setTimeout(() => finish(null), 5000);
+      vid.addEventListener('loadeddata', () => {
+        try {
+          const targetT = (vid.duration && vid.duration > 1.2) ? 0.6 : 0.05;
+          vid.currentTime = targetT;
+        } catch (_) {
+          drawNow();
+        }
+      }, { once: true });
+      const drawNow = () => {
+        try {
+          const vw = vid.videoWidth || 0, vh = vid.videoHeight || 0;
+          if (vw <= 0 || vh <= 0) { finish(null); return; }
+          const sc = Math.min(360 / vw, 360 / vh, 1);
+          const cv = document.createElement('canvas');
+          cv.width = Math.max(1, Math.round(vw * sc));
+          cv.height = Math.max(1, Math.round(vh * sc));
+          cv.getContext('2d').drawImage(vid, 0, 0, cv.width, cv.height);
+          cv.toBlob((b) => finish(b ? URL.createObjectURL(b) : null), 'image/jpeg', 0.82);
+        } catch (_) {
+          finish(null);
+        }
+      };
+      vid.addEventListener('seeked', drawNow, { once: true });
+      vid.addEventListener('error', () => finish(null), { once: true });
+      vid.src = url;
+    } catch (_) {
+      resolve(null);
+    }
+  });
+}
+
 async function resolveFileThumbUrl(file) {
   if (state.thumbBlobCache.has(file.id)) return state.thumbBlobCache.get(file.id);
   const acc = getActiveAccount();
   if (!acc) return null;
 
-  // 1. Google Drive thumbnailLink (fast for images, videos, PDFs, PSDs!)
+  // 1. Google Drive thumbnailLink — use DIRECT <img> URL (no fetch CORS block on lh3.googleusercontent.com!)
   if (file.thumbnailLink) {
-    const hdThumb = file.thumbnailLink.replace(/=s\d+$/, '=s400');
-    try {
-      const r = await fetch(hdThumb);
-      if (r.ok) {
-        const blob = await r.blob();
-        const url = URL.createObjectURL(blob);
-        state.thumbBlobCache.set(file.id, url);
-        return url;
-      }
-    } catch (_) {
-      // Try with Bearer token if restricted
-      try {
-        const r2 = await gdFetch(acc, hdThumb);
-        if (r2.ok) {
-          const url = URL.createObjectURL(await r2.blob());
-          state.thumbBlobCache.set(file.id, url);
-          return url;
-        }
-      } catch (__) {}
-    }
+    const hdThumb = file.thumbnailLink.replace(/=s\d+$/, '=s480');
+    state.thumbBlobCache.set(file.id, hdThumb);
+    return hdThumb;
   }
 
-  // 2. Freshly uploaded image without thumbnailLink yet -> direct media preview (<= 10 MB)
+  // 2. Freshly uploaded image without thumbnailLink yet -> direct authenticated media preview (<= 10 MB)
   if (IMAGE_EXTS.has(file.ext) && file.size > 0 && file.size <= 10 * 1024 * 1024) {
     try {
       const r = await gdFetch(acc, `${GD_FILES_URL}/${file.id}?alt=media`);
       if (r.ok) {
-        const url = URL.createObjectURL(await r.blob());
+        const b = new Blob([await r.arrayBuffer()], { type: mimeForExt(file.ext, 'image/jpeg') });
+        const url = URL.createObjectURL(b);
         state.thumbBlobCache.set(file.id, url);
         return url;
       }
     } catch (_) {}
   }
 
-  // 3. MP3 embedded album art via 512 KB range header!
+  // 3. Freshly uploaded video without Drive thumbnailLink yet -> extract frame 1 via <video>+<canvas>!
+  if (VIDEO_EXTS.has(file.ext) && file.size > 0 && file.size <= 25 * 1024 * 1024) {
+    try {
+      const hdrs = file.size > 4 * 1024 * 1024 ? { Range: 'bytes=0-3145727' } : {};
+      const r = await gdFetch(acc, `${GD_FILES_URL}/${file.id}?alt=media`, { headers: hdrs });
+      if (r.ok) {
+        const vBlob = new Blob([await r.arrayBuffer()], { type: mimeForExt(file.ext, 'video/mp4') });
+        let thumbUrl = await captureVideoBlobThumbnail(vBlob);
+        if (!thumbUrl && hdrs.Range && file.size <= 14 * 1024 * 1024) {
+          const r2 = await gdFetch(acc, `${GD_FILES_URL}/${file.id}?alt=media`);
+          if (r2.ok) {
+            const vBlob2 = new Blob([await r2.arrayBuffer()], { type: mimeForExt(file.ext, 'video/mp4') });
+            thumbUrl = await captureVideoBlobThumbnail(vBlob2);
+          }
+        }
+        if (thumbUrl) {
+          state.thumbBlobCache.set(file.id, thumbUrl);
+          return thumbUrl;
+        }
+      }
+    } catch (_) {}
+  }
+
+  // 4. MP3 embedded album art via 640 KB range header!
   if (file.ext === 'MP3' && file.size > 0) {
     try {
       const r = await gdFetch(acc, `${GD_FILES_URL}/${file.id}?alt=media`, {
@@ -831,7 +917,17 @@ function renderFilesGrid() {
         box.classList.add('photo-fill');
         const moreBtn = box.querySelector('.card-more-btn');
         const privBadge = box.querySelector('.badge-privacy');
-        box.innerHTML = `<img class="tile-img" src="${url}" alt="" loading="lazy" />`;
+        box.innerHTML = `<img class="tile-img" src="${url}" alt="" referrerpolicy="no-referrer" loading="lazy" />`;
+        const imgEl = box.querySelector('img');
+        if (imgEl && !url.startsWith('blob:')) {
+          imgEl.addEventListener('error', () => {
+            if (!box.isConnected) return;
+            box.classList.remove('photo-fill');
+            box.innerHTML = makeFileIconSvg(file.ext);
+            if (privBadge) box.appendChild(privBadge);
+            if (moreBtn) box.appendChild(moreBtn);
+          }, { once: true });
+        }
         if (privBadge) box.appendChild(privBadge);
         if (moreBtn) box.appendChild(moreBtn);
         if (isVid) {
@@ -850,11 +946,12 @@ function cleanupViewerBlob() {
     URL.revokeObjectURL(state.activeBlobUrl);
     state.activeBlobUrl = null;
   }
+  state.activeBlob = null;
+  state.activeBlobFile = null;
 }
 
 async function openMediaViewer(file, currentList) {
   const viewer = $('media-viewer');
-  const stage = $('mv-stage');
   const nav = $('mv-nav');
   cleanupViewerBlob();
 
@@ -862,6 +959,7 @@ async function openMediaViewer(file, currentList) {
   state.viewerIndex = Math.max(0, state.viewerItems.findIndex((f) => f.id === file.id));
   viewer.classList.remove('hidden');
   nav.classList.toggle('hidden', state.viewerItems.length <= 1);
+  if ($('mv-save-phone')) $('mv-save-phone').textContent = `💾 ${t('save_phone')}`;
   await renderCurrentViewerItem();
 }
 
@@ -870,6 +968,8 @@ async function renderCurrentViewerItem() {
   if (!file) return;
   cleanupViewerBlob();
   const stage = $('mv-stage');
+  const saveBtn = $('mv-save-phone');
+  if (saveBtn) saveBtn.disabled = true;
   $('mv-title').textContent = file.name;
   $('mv-meta').textContent = `${file.ext} · ${fmtSize(file.size)}`;
   stage.innerHTML = `<div class="mv-loader"><div class="spinner"></div><div>Loading...</div></div>`;
@@ -881,22 +981,42 @@ async function renderCurrentViewerItem() {
     if (IMAGE_EXTS.has(file.ext)) {
       const r = await gdFetch(acc, `${GD_FILES_URL}/${file.id}?alt=media`);
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      const url = URL.createObjectURL(await r.blob());
+      const mime = mimeForExt(file.ext, 'image/jpeg');
+      const blob = new Blob([await r.arrayBuffer()], { type: mime });
+      const url = URL.createObjectURL(blob);
       state.activeBlobUrl = url;
+      state.activeBlob = blob;
+      state.activeBlobFile = file;
+      if (saveBtn) saveBtn.disabled = false;
       stage.innerHTML = `<img src="${url}" alt="${escapeHtml(file.name)}" />`;
     } else if (VIDEO_EXTS.has(file.ext)) {
       const r = await gdFetch(acc, `${GD_FILES_URL}/${file.id}?alt=media`);
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      const url = URL.createObjectURL(await r.blob());
+      const mime = mimeForExt(file.ext, 'video/mp4');
+      const blob = new Blob([await r.arrayBuffer()], { type: mime });
+      const url = URL.createObjectURL(blob);
       state.activeBlobUrl = url;
-      stage.innerHTML = `<video src="${url}" controls autoplay playsinline webkit-playsinline></video>`;
+      state.activeBlob = blob;
+      state.activeBlobFile = file;
+      if (saveBtn) saveBtn.disabled = false;
+      const poster = state.thumbBlobCache.get(file.id) || '';
+      stage.innerHTML = `<video id="mv-video-el" controls playsinline webkit-playsinline preload="auto" ${poster ? `poster="${poster}"` : ''}><source src="${url}" type="${mime}"></video>`;
+      const vEl = $('mv-video-el');
+      if (vEl) {
+        vEl.load();
+        vEl.play().catch(() => {});
+      }
     } else if (AUDIO_EXTS.has(file.ext)) {
       const r = await gdFetch(acc, `${GD_FILES_URL}/${file.id}?alt=media`);
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       const buf = await r.arrayBuffer();
-      const mime = file.mimeType || 'audio/mpeg';
-      const url = URL.createObjectURL(new Blob([buf], { type: mime }));
+      const mime = mimeForExt(file.ext, 'audio/mpeg');
+      const blob = new Blob([buf], { type: mime });
+      const url = URL.createObjectURL(blob);
       state.activeBlobUrl = url;
+      state.activeBlob = blob;
+      state.activeBlobFile = file;
+      if (saveBtn) saveBtn.disabled = false;
       let coverUrl = state.thumbBlobCache.get(file.id) || null;
       if (!coverUrl && file.ext === 'MP3') {
         const art = extractId3AlbumArtBlob(buf);
@@ -904,61 +1024,96 @@ async function renderCurrentViewerItem() {
       }
       stage.innerHTML = `
         <div class="mv-audio-card">
-          <div class="mv-audio-cover">${coverUrl ? `<img src="${coverUrl}" alt="" />` : '🎵'}</div>
+          <div class="mv-audio-cover">${coverUrl ? `<img src="${coverUrl}" alt="" referrerpolicy="no-referrer" />` : '🎵'}</div>
           <audio src="${url}" controls autoplay></audio>
         </div>
       `;
     } else if (file.thumbnailLink && (file.ext === 'PDF' || file.ext === 'PSD' || file.ext === 'AI')) {
       const hd = file.thumbnailLink.replace(/=s\d+$/, '=s1200');
-      stage.innerHTML = `<img src="${hd}" alt="${escapeHtml(file.name)}" />`;
+      if (saveBtn) saveBtn.disabled = false;
+      stage.innerHTML = `<img src="${hd}" alt="${escapeHtml(file.name)}" referrerpolicy="no-referrer" />`;
     } else {
+      if (saveBtn) saveBtn.disabled = false;
       stage.innerHTML = `
         <div class="mv-file-card">
           <div class="big-ic">📄</div>
           <div class="fname">${escapeHtml(file.name)}</div>
           <div class="finfo">${escapeHtml(file.ext)} · ${escapeHtml(fmtSize(file.size))}</div>
-          <button class="mv-dl-cta" id="mv-card-dl" type="button">⬇ ${escapeHtml(t('download'))}</button>
+          <button class="mv-dl-cta" id="mv-card-dl" type="button">⬇ ${escapeHtml(t('save_phone'))}</button>
         </div>
       `;
-      $('mv-card-dl').addEventListener('click', () => downloadOrShareFile(file));
+      $('mv-card-dl').addEventListener('click', () => downloadOrShareFile(file, true));
     }
   } catch (err) {
+    if (saveBtn) saveBtn.disabled = false;
     stage.innerHTML = `
       <div class="mv-file-card">
         <div class="big-ic">⚠️</div>
         <div class="fname">${escapeHtml(file.name)}</div>
         <div class="finfo">${escapeHtml(err.message)}</div>
-        <button class="mv-dl-cta" id="mv-card-dl" type="button">⬇ ${escapeHtml(t('download'))}</button>
+        <button class="mv-dl-cta" id="mv-card-dl" type="button">⬇ ${escapeHtml(t('save_phone'))}</button>
       </div>
     `;
-    $('mv-card-dl').addEventListener('click', () => downloadOrShareFile(file));
+    $('mv-card-dl').addEventListener('click', () => downloadOrShareFile(file, true));
   }
 }
 
+function triggerBlobDownload(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.rel = 'noopener';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
 async function downloadOrShareFile(file, preferShare = false) {
+  const safeName = phoneSafeFilename(file.name, file.ext);
+  const mime = mimeForExt(file.ext, file.mimeType || 'application/octet-stream');
+  const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+  // FAST PATH: Reuse already-loaded blob synchronously inside tap gesture so iOS Share -> "Save Image / Save Video" NEVER expires!
+  if (state.activeBlob && state.activeBlobFile && state.activeBlobFile.id === file.id) {
+    const blob = state.activeBlob;
+    if ((preferShare || isIOS) && navigator.share && navigator.canShare) {
+      try {
+        const fObj = new File([blob], safeName, { type: mime });
+        if (navigator.canShare({ files: [fObj] })) {
+          await navigator.share({ files: [fObj], title: safeName });
+          return;
+        }
+      } catch (e) {
+        if (e && e.name === 'AbortError') return;
+      }
+    }
+    triggerBlobDownload(blob, safeName);
+    toast(`✅ Saved ${safeName}`);
+    return;
+  }
+
   const acc = getActiveAccount();
   if (!acc) return;
-  toast(`Downloading ${file.name}...`, 4000);
+  toast(`Downloading ${safeName}...`, 4000);
   try {
     const r = await gdFetch(acc, `${GD_FILES_URL}/${file.id}?alt=media`);
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
-    const blob = await r.blob();
-    if (preferShare && navigator.share && navigator.canShare) {
-      const fObj = new File([blob], file.name, { type: blob.type || file.mimeType || 'application/octet-stream' });
-      if (navigator.canShare({ files: [fObj] })) {
-        await navigator.share({ files: [fObj], title: file.name });
-        return;
+    const blob = new Blob([await r.arrayBuffer()], { type: mime });
+    if ((preferShare || isIOS) && navigator.share && navigator.canShare) {
+      try {
+        const fObj = new File([blob], safeName, { type: mime });
+        if (navigator.canShare({ files: [fObj] })) {
+          await navigator.share({ files: [fObj], title: safeName });
+          return;
+        }
+      } catch (e) {
+        if (e && e.name === 'AbortError') return;
       }
     }
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = file.name;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 5000);
-    toast(`Saved ${file.name}`);
+    triggerBlobDownload(blob, safeName);
+    toast(`✅ Saved ${safeName}`);
   } catch (err) {
     toast(`Error: ${err.message}`);
   }
@@ -1771,7 +1926,7 @@ function init() {
     navigator.serviceWorker.addEventListener('controllerchange', () => {
       if (!reloaded) { reloaded = true; window.location.reload(); }
     });
-    navigator.serviceWorker.register('./sw.js?v=3').then((reg) => {
+    navigator.serviceWorker.register('./sw.js?v=4').then((reg) => {
       try { reg.update(); } catch (_) {}
     }).catch(() => {});
   }
@@ -1844,7 +1999,11 @@ function init() {
   });
   $('mv-download').addEventListener('click', () => {
     const f = state.viewerItems[state.viewerIndex];
-    if (f) downloadOrShareFile(f, Boolean(navigator.share));
+    if (f) downloadOrShareFile(f, true);
+  });
+  $('mv-save-phone').addEventListener('click', () => {
+    const f = state.viewerItems[state.viewerIndex];
+    if (f) downloadOrShareFile(f, true);
   });
   $('mv-more').addEventListener('click', () => {
     const f = state.viewerItems[state.viewerIndex];

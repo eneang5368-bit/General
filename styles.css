@@ -1082,13 +1082,44 @@ html, body {
   object-fit: contain;
   border-radius: 6px;
   touch-action: pinch-zoom;
+  -webkit-touch-callout: default;
 }
 .mv-stage video {
   max-width: 100%;
   max-height: 100%;
+  width: auto;
+  height: auto;
   border-radius: 10px;
   background: #000;
 }
+.mv-bottom-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 10px 16px calc(16px + var(--safe-bottom));
+  background: linear-gradient(0deg, rgba(6, 9, 17, 0.96), rgba(6, 9, 17, 0.55));
+  z-index: 3;
+}
+.mv-save-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-width: 200px;
+  height: 44px;
+  padding: 0 22px;
+  border: 1px solid rgba(56, 189, 248, 0.6);
+  border-radius: 999px;
+  background: linear-gradient(135deg, #2563eb 0%, #0ea5e9 100%);
+  color: #ffffff;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 8px 24px rgba(14, 165, 233, 0.35);
+}
+.mv-save-btn:active { transform: scale(0.96); }
+.mv-save-btn:disabled { opacity: 0.55; }
 
 .mv-audio-card {
   width: 100%;
