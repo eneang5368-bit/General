@@ -195,6 +195,7 @@ const state = {
   activeBlobUrl: null,
   activeBlob: null,
   activeBlobFile: null,
+  imgZoom: { scale: 1, x: 0, y: 0 },
   chatRooms: {},
   chatMeta: {},
   chatActiveRoomId: null,
@@ -981,13 +982,46 @@ function renderFilesGrid() {
 }
 
 /* ================= FULLSCREEN MEDIA LIGHTBOX ================= */
+function resetImageZoom() {
+  state.imgZoom = { scale: 1, x: 0, y: 0 };
+  const img = $('mv-stage') && $('mv-stage').querySelector('img');
+  if (img) {
+    img.style.transition = 'transform 0.16s ease-out';
+    img.style.transform = 'translate3d(0px, 0px, 0px) scale(1)';
+  }
+}
+
+function applyImageZoom(animate = false) {
+  const img = $('mv-stage') && $('mv-stage').querySelector('img');
+  if (!img) return;
+  const z = state.imgZoom;
+  img.style.transition = animate ? 'transform 0.16s ease-out' : 'none';
+  img.style.transform = `translate3d(${z.x.toFixed(1)}px, ${z.y.toFixed(1)}px, 0px) scale(${z.scale.toFixed(3)})`;
+}
+
 function cleanupViewerBlob() {
+  // Immediately pause, mute, unload & remove any active <video> or <audio> so sound NEVER keeps playing after closing!
+  const stage = $('mv-stage');
+  if (stage) {
+    stage.querySelectorAll('video, audio').forEach((m) => {
+      try {
+        m.pause();
+        m.muted = true;
+        m.currentTime = 0;
+        m.querySelectorAll('source').forEach((s) => s.remove());
+        m.removeAttribute('src');
+        m.load();
+      } catch (_) {}
+    });
+    stage.innerHTML = '';
+  }
   if (state.activeBlobUrl) {
     URL.revokeObjectURL(state.activeBlobUrl);
     state.activeBlobUrl = null;
   }
   state.activeBlob = null;
   state.activeBlobFile = null;
+  state.imgZoom = { scale: 1, x: 0, y: 0 };
 }
 
 async function openMediaViewer(file, currentList) {
@@ -1998,7 +2032,7 @@ function init() {
     navigator.serviceWorker.addEventListener('controllerchange', () => {
       if (!reloaded) { reloaded = true; window.location.reload(); }
     });
-    navigator.serviceWorker.register('./sw.js?v=8').then((reg) => {
+    navigator.serviceWorker.register('./sw.js?v=9').then((reg) => {
       try { reg.update(); } catch (_) { }
     }).catch(() => { });
   }
@@ -2092,16 +2126,114 @@ function init() {
     renderCurrentViewerItem();
   });
 
-  // Swipe left/right inside lightbox on touchscreens
-  let touchX0 = 0;
-  $('mv-stage').addEventListener('touchstart', (e) => {
-    if (e.touches.length === 1) touchX0 = e.touches[0].clientX;
+  // True 60fps Pinch-to-Zoom + 1-Finger Pan (when zoomed) + Double-Tap Zoom + Safe 1-Finger Swipe (ONLY at 1.0x!)
+  const stageEl = $('mv-stage');
+  let tStartX = 0, tStartY = 0;
+  let panStartX = 0, panStartY = 0;
+  let pinchStartDist = 0, pinchStartScale = 1;
+  let hadMultiTouch = false;
+  let isPanningZoomed = false;
+  let lastTapTs = 0;
+
+  const touchDist = (t1, t2) => Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+
+  stageEl.addEventListener('touchstart', (e) => {
+    const img = stageEl.querySelector('img');
+    if (e.touches.length >= 2) {
+      hadMultiTouch = true;
+      isPanningZoomed = false;
+      if (img) {
+        pinchStartDist = Math.max(10, touchDist(e.touches[0], e.touches[1]));
+        pinchStartScale = state.imgZoom.scale;
+      }
+      return;
+    }
+    if (e.touches.length === 1) {
+      hadMultiTouch = false;
+      tStartX = e.touches[0].clientX;
+      tStartY = e.touches[0].clientY;
+      if (img && state.imgZoom.scale > 1.04) {
+        isPanningZoomed = true;
+        panStartX = state.imgZoom.x;
+        panStartY = state.imgZoom.y;
+      } else {
+        isPanningZoomed = false;
+      }
+    }
   }, { passive: true });
-  $('mv-stage').addEventListener('touchend', (e) => {
-    if (!touchX0 || state.viewerItems.length <= 1) return;
-    const dx = e.changedTouches[0].clientX - touchX0;
-    touchX0 = 0;
-    if (Math.abs(dx) > 65) {
+
+  stageEl.addEventListener('touchmove', (e) => {
+    const img = stageEl.querySelector('img');
+    if (!img) return;
+    if (e.touches.length >= 2) {
+      e.preventDefault();
+      hadMultiTouch = true;
+      isPanningZoomed = false;
+      const dist = touchDist(e.touches[0], e.touches[1]);
+      const nextScale = Math.max(1.0, Math.min(6.0, pinchStartScale * (dist / Math.max(10, pinchStartDist))));
+      state.imgZoom.scale = nextScale;
+      if (nextScale <= 1.02) {
+        state.imgZoom.x = 0;
+        state.imgZoom.y = 0;
+      }
+      applyImageZoom(false);
+      return;
+    }
+    if (e.touches.length === 1 && isPanningZoomed && state.imgZoom.scale > 1.04) {
+      e.preventDefault();
+      const dx = e.touches[0].clientX - tStartX;
+      const dy = e.touches[0].clientY - tStartY;
+      const maxPanX = (stageEl.clientWidth * (state.imgZoom.scale - 1)) * 0.55;
+      const maxPanY = (stageEl.clientHeight * (state.imgZoom.scale - 1)) * 0.55;
+      state.imgZoom.x = Math.max(-maxPanX, Math.min(maxPanX, panStartX + dx));
+      state.imgZoom.y = Math.max(-maxPanY, Math.min(maxPanY, panStartY + dy));
+      applyImageZoom(false);
+    }
+  }, { passive: false });
+
+  stageEl.addEventListener('touchend', (e) => {
+    const img = stageEl.querySelector('img');
+    // If fingers are still down (going from 2 -> 1 during pinch release), do NOT swipe!
+    if (e.touches.length > 0) {
+      hadMultiTouch = true;
+      isPanningZoomed = false;
+      return;
+    }
+    if (hadMultiTouch) {
+      if (state.imgZoom.scale <= 1.05) {
+        resetImageZoom();
+      }
+      hadMultiTouch = false;
+      isPanningZoomed = false;
+      return;
+    }
+    const endX = e.changedTouches[0].clientX;
+    const endY = e.changedTouches[0].clientY;
+    const dx = endX - tStartX;
+    const dy = endY - tStartY;
+
+    // Double-tap on image toggles 1.0x <-> 2.5x zoom smoothly
+    if (img && Math.abs(dx) < 12 && Math.abs(dy) < 12) {
+      const now = Date.now();
+      if (now - lastTapTs < 280) {
+        lastTapTs = 0;
+        if (state.imgZoom.scale > 1.1) {
+          resetImageZoom();
+        } else {
+          state.imgZoom = { scale: 2.5, x: 0, y: 0 };
+          applyImageZoom(true);
+        }
+        return;
+      }
+      lastTapTs = now;
+    }
+
+    // Only swipe to Next/Prev photo when NOT zoomed in (scale <= 1.04) and gesture is clearly horizontal!
+    if (isPanningZoomed || state.imgZoom.scale > 1.04) {
+      isPanningZoomed = false;
+      return;
+    }
+    if (state.viewerItems.length > 1 && Math.abs(dx) > 75 && Math.abs(dx) > Math.abs(dy) * 1.6) {
       state.viewerIndex = (state.viewerIndex + (dx < 0 ? 1 : -1) + state.viewerItems.length) % state.viewerItems.length;
       renderCurrentViewerItem();
     }
