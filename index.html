@@ -11,7 +11,7 @@
   <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
   <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png" />
   <title>File Hub — General 2026</title>
-  <link rel="stylesheet" href="./styles.css" />
+  <link rel="stylesheet" href="./styles.css?v=3" />
 </head>
 <body>
   <!-- LOGIN SCREEN -->
@@ -39,8 +39,11 @@
       <p class="login-sub" id="login-sub">General 2026 Enterprise Cloud</p>
 
       <form id="login-form" autocomplete="on">
-        <div id="login-user-pills" class="login-user-pills hidden"></div>
-        <div class="field-group">
+        <div id="login-pick-label" class="login-pick-label">Select Account</div>
+        <div id="login-user-pills" class="login-user-pills">
+          <div class="login-acc-loading">Loading accounts...</div>
+        </div>
+        <div class="field-group" id="user-field-group">
           <label for="inp-username" id="lbl-username">Username</label>
           <input id="inp-username" type="text" placeholder="Admin / Member" autocomplete="username" required />
         </div>
@@ -51,7 +54,7 @@
         <div id="login-error" class="login-error hidden"></div>
         <button type="submit" id="btn-login" class="btn-primary-login">Sign In</button>
       </form>
-      <div class="login-foot" id="login-foot">Synced live with PC File Hub &amp; Google Drive Cloud Pool</div>
+      <div class="login-foot" id="login-foot">Synced live with PC File Hub &amp; Google Drive Cloud Pool · v3</div>
     </div>
   </section>
 
@@ -236,6 +239,6 @@
   <!-- TOAST -->
   <div id="toast" class="toast hidden"></div>
 
-  <script src="./app.js"></script>
+  <script src="./app.js?v=3"></script>
 </body>
 </html>

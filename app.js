@@ -1633,39 +1633,56 @@ async function preloadLoginAccounts() {
     const users = await fbGet('/general/users.json');
     const arr = (Array.isArray(users) ? users : []).filter((u) => u && u.username && !u.blocked);
     if (!arr.length) return;
-    state.users = arr;
+    const admins = arr.filter((u) => u.role === 'Admin');
+    const members = arr.filter((u) => u.role !== 'Admin');
+    const ordered = [...admins, ...members];
+    state.users = ordered;
+
     const box = $('login-user-pills');
+    const selectAccount = (uObj, autoFocus = false) => {
+      $('inp-username').value = uObj.username;
+      $('inp-password').value = '';
+      $('login-error').classList.add('hidden');
+      $('user-field-group').classList.add('hidden');
+      const hasPw = Boolean(uObj.password);
+      $('pwd-field-group').classList.toggle('hidden', !hasPw);
+      $('btn-login').textContent = `${t('btn_login')} — ${uObj.username}`;
+      box.querySelectorAll('.login-acc-chip').forEach((c) => {
+        c.classList.toggle('active', c.dataset.pickU === uObj.username);
+      });
+      if (hasPw && autoFocus) $('inp-password').focus();
+    };
+
     const renderPills = () => {
       const curU = $('inp-username').value.trim().toLowerCase();
-      box.innerHTML = arr.map((u) => {
+      box.innerHTML = ordered.map((u) => {
         const adm = u.role === 'Admin';
         const av = state.avatarCache[u.username.toLowerCase()];
         const act = curU && u.username.toLowerCase() === curU;
         return `
-          <button type="button" class="login-acc-chip ${adm ? 'adm' : ''} ${act ? 'active' : ''}" data-pick-u="${escapeHtml(u.username)}" data-has-pw="${u.password ? '1' : '0'}">
+          <button type="button" class="login-acc-chip ${adm ? 'adm' : ''} ${act ? 'active' : ''}" data-pick-u="${escapeHtml(u.username)}">
             <span class="login-acc-av">${av ? `<img src="${av}" alt="" />` : escapeHtml((u.username[0] || 'U').toUpperCase())}</span>
-            <span class="login-acc-name">${escapeHtml(u.username)}</span>
+            <span class="login-acc-info">
+              <span class="login-acc-name">${escapeHtml(u.username)}</span>
+              <span class="login-acc-role">${adm ? '👑 Admin' : '👤 Member'}</span>
+            </span>
           </button>
         `;
       }).join('');
-      box.classList.remove('hidden');
       box.querySelectorAll('[data-pick-u]').forEach((btn) => {
         btn.addEventListener('click', () => {
-          $('inp-username').value = btn.dataset.pickU;
-          $('inp-password').value = '';
-          $('login-error').classList.add('hidden');
-          box.querySelectorAll('.login-acc-chip').forEach((c) => c.classList.toggle('active', c === btn));
-          if (btn.dataset.hasPw === '1') {
-            $('pwd-field-group').classList.remove('hidden');
-            $('inp-password').focus();
-          } else {
-            $('pwd-field-group').classList.add('hidden');
-          }
+          const uObj = ordered.find((x) => x.username === btn.dataset.pickU);
+          if (uObj) selectAccount(uObj, true);
         });
       });
     };
+
     renderPills();
-    Promise.all(arr.map((u) => loadUserAvatar(u))).then(renderPills);
+    // Auto-select first account so user never needs to type a username!
+    if (!$('inp-username').value.trim() && ordered[0]) {
+      selectAccount(ordered[0], false);
+    }
+    Promise.all(ordered.map((u) => loadUserAvatar(u))).then(renderPills);
   } catch (_) {}
 }
 
@@ -1748,9 +1765,15 @@ async function handleLogin(username, password, silent = false, isStoredHashToken
 function init() {
   applyLanguage(state.lang);
 
-  // Register Service Worker for PWA installability on Android & iOS
+  // Register Service Worker & auto-reload once when a newer version activates
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('./sw.js').catch(() => {});
+    let reloaded = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!reloaded) { reloaded = true; window.location.reload(); }
+    });
+    navigator.serviceWorker.register('./sw.js?v=3').then((reg) => {
+      try { reg.update(); } catch (_) {}
+    }).catch(() => {});
   }
 
   document.querySelectorAll('.lang-btn').forEach((b) => {
