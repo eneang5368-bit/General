@@ -39,13 +39,14 @@
       <p class="login-sub" id="login-sub">General 2026 Enterprise Cloud</p>
 
       <form id="login-form" autocomplete="on">
+        <div id="login-user-pills" class="login-user-pills hidden"></div>
         <div class="field-group">
           <label for="inp-username" id="lbl-username">Username</label>
           <input id="inp-username" type="text" placeholder="Admin / Member" autocomplete="username" required />
         </div>
-        <div class="field-group">
+        <div class="field-group" id="pwd-field-group">
           <label for="inp-password" id="lbl-password">Password</label>
-          <input id="inp-password" type="password" placeholder="••••••••" autocomplete="current-password" required />
+          <input id="inp-password" type="password" placeholder="••••••••" autocomplete="current-password" />
         </div>
         <div id="login-error" class="login-error hidden"></div>
         <button type="submit" id="btn-login" class="btn-primary-login">Sign In</button>

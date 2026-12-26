@@ -1578,11 +1578,101 @@ function startLivePolling() {
   }, 6000);
 }
 
+/* ================= PASSWORD VERIFICATION (Matches Python utils/security.py 100%) ================= */
+function hexToBytes(hex) {
+  const clean = String(hex || '').trim();
+  const out = new Uint8Array(clean.length / 2);
+  for (let i = 0; i < out.length; i++) {
+    out[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16);
+  }
+  return out;
+}
+
+async function verifyPassword(plainPassword, storedHash) {
+  const plain = String(plainPassword || '');
+  const stored = String(storedHash || '');
+  if (!stored) return plain === '';
+
+  if (stored.startsWith('$pbkdf2$')) {
+    try {
+      // Format: ["", "pbkdf2", "sha256", iterations, salt_hex, key_hex]
+      const parts = stored.split('$');
+      const algoRaw = (parts[2] || 'sha256').toLowerCase();
+      const webHash = algoRaw === 'sha512' ? 'SHA-512' : (algoRaw === 'sha1' ? 'SHA-1' : 'SHA-256');
+      const iterations = parseInt(parts[3], 10);
+      const salt = hexToBytes(parts[4]);
+      const expected = hexToBytes(parts[5]);
+
+      const keyMat = await crypto.subtle.importKey(
+        'raw',
+        new TextEncoder().encode(plain),
+        'PBKDF2',
+        false,
+        ['deriveBits']
+      );
+      const bits = await crypto.subtle.deriveBits(
+        { name: 'PBKDF2', hash: webHash, salt, iterations },
+        keyMat,
+        expected.length * 8
+      );
+      const derived = new Uint8Array(bits);
+      if (derived.length !== expected.length) return false;
+      let diff = 0;
+      for (let i = 0; i < derived.length; i++) diff |= (derived[i] ^ expected[i]);
+      return diff === 0;
+    } catch (_) {
+      return false;
+    }
+  }
+  return plain === stored;
+}
+
 /* ================= SIGN IN FLOW ================= */
+async function preloadLoginAccounts() {
+  try {
+    const users = await fbGet('/general/users.json');
+    const arr = (Array.isArray(users) ? users : []).filter((u) => u && u.username && !u.blocked);
+    if (!arr.length) return;
+    state.users = arr;
+    const box = $('login-user-pills');
+    const renderPills = () => {
+      const curU = $('inp-username').value.trim().toLowerCase();
+      box.innerHTML = arr.map((u) => {
+        const adm = u.role === 'Admin';
+        const av = state.avatarCache[u.username.toLowerCase()];
+        const act = curU && u.username.toLowerCase() === curU;
+        return `
+          <button type="button" class="login-acc-chip ${adm ? 'adm' : ''} ${act ? 'active' : ''}" data-pick-u="${escapeHtml(u.username)}" data-has-pw="${u.password ? '1' : '0'}">
+            <span class="login-acc-av">${av ? `<img src="${av}" alt="" />` : escapeHtml((u.username[0] || 'U').toUpperCase())}</span>
+            <span class="login-acc-name">${escapeHtml(u.username)}</span>
+          </button>
+        `;
+      }).join('');
+      box.classList.remove('hidden');
+      box.querySelectorAll('[data-pick-u]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          $('inp-username').value = btn.dataset.pickU;
+          $('inp-password').value = '';
+          $('login-error').classList.add('hidden');
+          box.querySelectorAll('.login-acc-chip').forEach((c) => c.classList.toggle('active', c === btn));
+          if (btn.dataset.hasPw === '1') {
+            $('pwd-field-group').classList.remove('hidden');
+            $('inp-password').focus();
+          } else {
+            $('pwd-field-group').classList.add('hidden');
+          }
+        });
+      });
+    };
+    renderPills();
+    Promise.all(arr.map((u) => loadUserAvatar(u))).then(renderPills);
+  } catch (_) {}
+}
+
 async function enterApp(userObj, allUsers) {
   state.user = userObj;
   state.users = allUsers;
-  localStorage.setItem('fh_saved_user', JSON.stringify({ username: userObj.username, password: userObj.password }));
+  localStorage.setItem('fh_saved_user', JSON.stringify({ username: userObj.username, storedHash: String(userObj.password || '') }));
 
   $('login-screen').classList.add('hidden');
   $('app-shell').classList.remove('hidden');
@@ -1610,7 +1700,7 @@ async function enterApp(userObj, allUsers) {
   startLivePolling();
 }
 
-async function handleLogin(username, password, silent = false) {
+async function handleLogin(username, password, silent = false, isStoredHashToken = false) {
   const errEl = $('login-error');
   const btn = $('btn-login');
   errEl.classList.add('hidden');
@@ -1618,25 +1708,33 @@ async function handleLogin(username, password, silent = false) {
   try {
     const users = await fbGet('/general/users.json');
     const arr = Array.isArray(users) ? users : [];
-    const match = arr.find((u) =>
-      u && String(u.username || '').trim().toLowerCase() === String(username || '').trim().toLowerCase() &&
-      String(u.password || '') === String(password || '')
+    const cand = arr.find((u) =>
+      u && String(u.username || '').trim().toLowerCase() === String(username || '').trim().toLowerCase()
     );
-    if (!match) {
+    let okPw = false;
+    if (cand) {
+      const stored = String(cand.password || '');
+      if (isStoredHashToken) {
+        okPw = (String(password || '') === stored);
+      } else {
+        okPw = await verifyPassword(password, stored);
+      }
+    }
+    if (!cand || !okPw) {
       if (!silent) { errEl.textContent = t('bad_login'); errEl.classList.remove('hidden'); }
       return false;
     }
-    if (match.blocked) {
+    if (cand.blocked) {
       if (!silent) { errEl.textContent = t('blocked_login'); errEl.classList.remove('hidden'); }
       return false;
     }
-    const isAdm = match.role === 'Admin';
-    const perms = match.permissions || {};
+    const isAdm = cand.role === 'Admin';
+    const perms = cand.permissions || {};
     if (!isAdm && perms.file_vault === false) {
       if (!silent) { errEl.textContent = t('no_vault_perm'); errEl.classList.remove('hidden'); }
       return false;
     }
-    await enterApp(match, arr);
+    await enterApp(cand, arr);
     return true;
   } catch (err) {
     if (!silent) { errEl.textContent = `Connection error: ${err.message}`; errEl.classList.remove('hidden'); }
@@ -1779,11 +1877,13 @@ function init() {
     }
   });
 
-  // Auto-restore saved session if user previously logged in
+  // Load avatar picker chips on login screen + auto-restore saved session
+  preloadLoginAccounts();
   try {
     const saved = JSON.parse(localStorage.getItem('fh_saved_user') || 'null');
-    if (saved && saved.username && saved.password) {
-      handleLogin(saved.username, saved.password, true);
+    if (saved && saved.username) {
+      const tok = saved.storedHash !== undefined ? saved.storedHash : saved.password;
+      handleLogin(saved.username, tok || '', true, true);
     }
   } catch (_) {}
 }

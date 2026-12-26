@@ -99,10 +99,63 @@ html, body {
 }
 
 .login-sub {
-  margin: 4px 0 22px;
+  margin: 4px 0 18px;
   text-align: center;
   font-size: 13px;
   color: #94a3b8;
+}
+
+.login-user-pills {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: 2px 2px 12px;
+  justify-content: center;
+}
+.login-user-pills::-webkit-scrollbar { display: none; }
+.login-acc-chip {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  min-width: 68px;
+  padding: 8px 6px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1.5px solid rgba(148, 163, 184, 0.2);
+  color: #cbd5e1;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.login-acc-chip.active {
+  background: rgba(37, 99, 235, 0.25);
+  border-color: #38bdf8;
+  color: #ffffff;
+}
+.login-acc-av {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background: #1e3a8a;
+  border: 2px solid #38bdf8;
+  color: #ffffff;
+  font-size: 15px;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+.login-acc-chip.adm .login-acc-av { border-color: #fbbf24; background: #92400e; }
+.login-acc-av img { width: 100%; height: 100%; object-fit: cover; }
+.login-acc-name {
+  max-width: 64px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .field-group {
