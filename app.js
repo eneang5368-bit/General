@@ -1,0 +1,1791 @@
+/* ==========================================================================
+   File Hub Mobile PWA — General 2026
+   Live sync with PC File Hub (Firebase RTDB + Multi-Google Drive Cloud Pool + Team Chat)
+   Zero secrets bundled; authenticates live against /general/users.json.
+   ========================================================================== */
+
+const FB_BASE = 'https://lokbdey-939bc-default-rtdb.asia-southeast1.firebasedatabase.app';
+const GD_TOKEN_URL = 'https://oauth2.googleapis.com/token';
+const GD_FILES_URL = 'https://www.googleapis.com/drive/v3/files';
+const GD_UPLOAD_URL = 'https://www.googleapis.com/upload/drive/v3/files';
+const GD_ABOUT_URL = 'https://www.googleapis.com/drive/v3/about';
+const GD_FOLDER_MIME = 'application/vnd.google-apps.folder';
+
+const IMAGE_EXTS = new Set(['PNG','JPG','JPEG','JFIF','JPE','WEBP','BMP','GIF','TIF','TIFF','ICO','SVG','AVIF','HEIC','HEIF']);
+const VIDEO_EXTS = new Set(['MP4','MOV','AVI','MKV','WEBM','WMV','M4V','FLV','3GP','MPG','MPEG']);
+const AUDIO_EXTS = new Set(['MP3','M4A','AAC','WAV','OGG','FLAC','WMA','OPUS']);
+const DOC_EXTS   = new Set(['PDF','PSD','PSB','AI','CDR','DOC','DOCX','XLS','XLSX','PPT','PPTX','TXT','CSV']);
+const ARCHIVE_EXTS = new Set(['ZIP','RAR','7Z','TAR','GZ','ISO']);
+
+const I18N = {
+  en: {
+    login_sub: 'General 2026 Enterprise Cloud',
+    lbl_username: 'Username',
+    lbl_password: 'Password',
+    btn_login: 'Sign In',
+    login_foot: 'Synced live with PC File Hub & Google Drive Cloud Pool',
+    search_ph: 'Search files...',
+    nav_files: 'Files',
+    nav_upload: 'Upload',
+    nav_chat: 'Team Chat',
+    nav_team: 'Team',
+    chip_ALL: 'All',
+    chip_PUBLIC: 'Public',
+    chip_PRIVATE: 'Private',
+    chip_IMAGES: 'Images',
+    chip_MEDIA: 'Media',
+    chip_DOCS: 'Docs',
+    loading: 'Loading Cloud Pool...',
+    empty_folder: 'No files or folders here yet.\nTap + Upload below to add files.',
+    upload_title: 'Add to File Hub',
+    upload_photos: 'Photos & Videos',
+    upload_files: 'Browse Any Files',
+    new_folder: 'Create New Folder',
+    drive_pool: 'Google Drive Cloud Pool',
+    sign_out: 'Sign Out',
+    language: 'Language',
+    chat_hdr: 'Team Chat',
+    team_hdr: 'Team Members',
+    msg_ph: 'Type a message...',
+    back: '← Back',
+    download: 'Download / Save',
+    share: 'Share',
+    rename: 'Rename',
+    privacy: 'Access Permissions',
+    delete: 'Delete',
+    confirm_del: 'Delete this item permanently?',
+    folder_prompt: 'New folder name:',
+    rename_prompt: 'New name:',
+    vis_public: '🌐 Public (Everyone)',
+    vis_private: '🔒 Private (Only Me & Admin)',
+    no_perm_upload: 'You do not have upload permission.',
+    no_perm_delete: 'You do not have delete permission.',
+    msg_btn: 'Chat',
+    admin_role: '👑 Admin',
+    member_role: '👤 Member',
+    you_tag: 'You',
+    bad_login: 'Invalid username or password.',
+    blocked_login: 'This account is disabled.',
+    no_vault_perm: 'No File Hub access permission.',
+  },
+  km: {
+    login_sub: 'ប្រព័ន្ធផ្ទុកឯកសារ General 2026',
+    lbl_username: 'ឈ្មោះគណនី',
+    lbl_password: 'ពាក្យសម្ងាត់',
+    btn_login: 'ចូលប្រើប្រាស់',
+    login_foot: 'ភ្ជាប់ផ្ទាល់ជាមួយ PC File Hub និង Google Drive Cloud Pool',
+    search_ph: 'ស្វែងរក File...',
+    nav_files: 'Files',
+    nav_upload: 'បង្ហោះ',
+    nav_chat: 'Team Chat',
+    nav_team: 'សមាជិក',
+    chip_ALL: 'ទាំងអស់',
+    chip_PUBLIC: 'Public',
+    chip_PRIVATE: 'Private',
+    chip_IMAGES: 'រូបភាព',
+    chip_MEDIA: 'វីដេអូ/ភ្លេង',
+    chip_DOCS: 'ឯកសារ',
+    loading: 'កំពុងទាញទិន្នន័យពី Cloud...',
+    empty_folder: 'មិនទាន់មាន File ឬ Folder នៅទីនេះទេ\nចុច + បង្ហោះ ខាងក្រោមដើម្បីបន្ថែម',
+    upload_title: 'បន្ថែមចូល File Hub',
+    upload_photos: 'រូបភាព និងវីដេអូ',
+    upload_files: 'ជ្រើសរើស File ទូទៅ',
+    new_folder: 'បង្កើត Folder ថ្មី',
+    drive_pool: 'ឃ្លាំង Google Drive Cloud Pool',
+    sign_out: 'ចាកចេញពីគណនី',
+    language: 'ភាសា (Language)',
+    chat_hdr: 'Team Chat',
+    team_hdr: 'សមាជិកក្រុម',
+    msg_ph: 'សរសេរសារ...',
+    back: '← ត្រឡប់',
+    download: 'ទាញយក / រក្សាទុក',
+    share: 'ចែករំលែក (Share)',
+    rename: 'ប្ដូរឈ្មោះ',
+    privacy: 'កំណត់សិទ្ធិមើល',
+    delete: 'លុបចេញ',
+    confirm_del: 'តើអ្នកប្រាកដជាចង់លុបមែនទេ?',
+    folder_prompt: 'ឈ្មោះ Folder ថ្មី៖',
+    rename_prompt: 'ឈ្មោះថ្មី៖',
+    vis_public: '🌐 សាធារណៈ (មើលទាំងអស់គ្នា)',
+    vis_private: '🔒 ឯកជន (តែខ្ញុំ និង Admin)',
+    no_perm_upload: 'គណនីអ្នកគ្មានសិទ្ធិបង្ហោះ File ទេ',
+    no_perm_delete: 'គណនីអ្នកគ្មានសិទ្ធិលុប File ទេ',
+    msg_btn: 'ផ្ញើសារ',
+    admin_role: '👑 អ្នកគ្រប់គ្រង (Admin)',
+    member_role: '👤 សមាជិក (Member)',
+    you_tag: 'អ្នក',
+    bad_login: 'ឈ្មោះគណនី ឬពាក្យសម្ងាត់មិនត្រឹមត្រូវ!',
+    blocked_login: 'គណនីនេះត្រូវបានបិទ!',
+    no_vault_perm: 'គណនីអ្នកគ្មានសិទ្ធិចូល File Hub ទេ!',
+  },
+  zh: {
+    login_sub: 'General 2026 企业云盘',
+    lbl_username: '用户名',
+    lbl_password: '密码',
+    btn_login: '登录',
+    login_foot: '与电脑端 File Hub 及 Google Drive 实时同步',
+    search_ph: '搜索文件...',
+    nav_files: '文件',
+    nav_upload: '上传',
+    nav_chat: '团队聊天',
+    nav_team: '成员',
+    chip_ALL: '全部',
+    chip_PUBLIC: '公开',
+    chip_PRIVATE: '私密',
+    chip_IMAGES: '图片',
+    chip_MEDIA: '影音',
+    chip_DOCS: '文档',
+    loading: '正在加载云端文件...',
+    empty_folder: '此文件夹暂无内容\n点击下方「+ 上传」添加文件',
+    upload_title: '添加到 File Hub',
+    upload_photos: '相册图片与视频',
+    upload_files: '浏览所有文件',
+    new_folder: '新建文件夹',
+    drive_pool: 'Google Drive 云盘池',
+    sign_out: '退出登录',
+    language: '语言',
+    chat_hdr: '团队聊天',
+    team_hdr: '团队成员',
+    msg_ph: '输入消息...',
+    back: '← 返回',
+    download: '下载 / 保存',
+    share: '分享',
+    rename: '重命名',
+    privacy: '访问权限',
+    delete: '删除',
+    confirm_del: '确定要永久删除吗？',
+    folder_prompt: '新文件夹名称：',
+    rename_prompt: '新名称：',
+    vis_public: '🌐 公开（所有人可见）',
+    vis_private: '🔒 私密（仅自己与管理员）',
+    no_perm_upload: '您没有上传权限',
+    no_perm_delete: '您没有删除权限',
+    msg_btn: '私信',
+    admin_role: '👑 管理员',
+    member_role: '👤 成员',
+    you_tag: '我',
+    bad_login: '用户名或密码错误',
+    blocked_login: '该账号已禁用',
+    no_vault_perm: '没有 File Hub 访问权限',
+  }
+};
+
+const state = {
+  lang: localStorage.getItem('fh_lang') || 'en',
+  user: null,
+  users: [],
+  avatarCache: {}, // username_lower -> dataURL
+  vault: null,
+  accounts: [],
+  activeAccId: '',
+  offlineAccIds: new Set(),
+  tokenCache: {}, // accId -> { token, exp }
+  folderStack: [], // [{ id, name }]
+  folders: [],
+  files: [],
+  filter: 'ALL',
+  search: '',
+  activeTab: 'files',
+  thumbBlobCache: new Map(), // fileId -> objectURL
+  viewerItems: [],
+  viewerIndex: 0,
+  activeBlobUrl: null,
+  chatRooms: {},
+  chatMeta: {},
+  chatActiveRoomId: null,
+  chatReadMap: JSON.parse(localStorage.getItem('fh_chat_read') || '{}'),
+  chatPollTimer: null,
+  lastChatPing: 0,
+  lastVaultUpdated: 0,
+};
+
+function t(key) {
+  return (I18N[state.lang] && I18N[state.lang][key]) || I18N.en[key] || key;
+}
+
+function $(id) { return document.getElementById(id); }
+
+function toast(msg, ms = 2400) {
+  const el = $('toast');
+  el.textContent = msg;
+  el.classList.remove('hidden');
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => el.classList.add('hidden'), ms);
+}
+
+function fmtSize(bytes) {
+  const n = Math.max(0, Number(bytes) || 0);
+  if (n < 1024) return `${n} B`;
+  const units = ['KB', 'MB', 'GB', 'TB'];
+  let v = n / 1024, i = 0;
+  while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
+  return `${v.toFixed(v >= 100 ? 0 : 1)} ${units[i]}`;
+}
+
+function fmtQuota(used, limit) {
+  const u = Math.max(0, Number(used) || 0);
+  const l = Math.max(0, Number(limit) || 0);
+  const TB = 1024 ** 4, GB = 1024 ** 3;
+  if (l >= TB) {
+    const lt = l / TB;
+    const ls = Math.abs(lt - Math.round(lt)) < 0.08 ? `${Math.round(lt)}` : lt.toFixed(1);
+    return u >= TB ? `${(u / TB).toFixed(1)} / ${ls} TB` : `${(u / GB).toFixed(1)} GB / ${ls} TB`;
+  }
+  if (l > 0) {
+    const lg = l / GB;
+    const ls = Math.abs(lg - Math.round(lg)) < 0.08 ? `${Math.round(lg)}` : lg.toFixed(1);
+    return `${(u / GB).toFixed(1)} / ${ls} GB`;
+  }
+  return u > 0 ? fmtSize(u) : '';
+}
+
+function getExt(name) {
+  const s = String(name || '');
+  const i = s.lastIndexOf('.');
+  return i > 0 ? s.slice(i + 1).toUpperCase() : 'FILE';
+}
+
+function makeSafeKey(s) {
+  return String(s || '').trim().replace(/[^a-zA-Z0-9_\-]/g, '_').replace(/^_+|_+$/g, '') || 'user';
+}
+
+function makeDmRoomId(u1, u2) {
+  const pair = [makeSafeKey(u1).toLowerCase(), makeSafeKey(u2).toLowerCase()].sort();
+  return `dm__${pair[0]}__${pair[1]}`;
+}
+
+function encodeBase64UrlUtf8(str) {
+  const bytes = new TextEncoder().encode(str);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function escapeHtml(s) {
+  return String(s || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+/* ================= I18N APPLY ================= */
+function applyLanguage(lang) {
+  state.lang = I18N[lang] ? lang : 'en';
+  localStorage.setItem('fh_lang', state.lang);
+  document.querySelectorAll('.lang-btn').forEach((b) => {
+    b.classList.toggle('active', b.dataset.lang === state.lang);
+  });
+  $('login-sub').textContent = t('login_sub');
+  $('lbl-username').textContent = t('lbl_username');
+  $('lbl-password').textContent = t('lbl_password');
+  $('btn-login').textContent = t('btn_login');
+  $('login-foot').textContent = t('login_foot');
+  $('inp-search').placeholder = t('search_ph');
+  $('btn-nav-back').textContent = t('back');
+  $('lbl-chat-hdr').textContent = t('chat_hdr');
+  $('lbl-team-hdr').textContent = t('team_hdr');
+  $('inp-chat-msg').placeholder = t('msg_ph');
+  document.querySelectorAll('[data-i18n]').forEach((el) => {
+    el.textContent = t(el.dataset.i18n);
+  });
+  document.querySelectorAll('#filter-chips .chip').forEach((c) => {
+    c.textContent = t('chip_' + c.dataset.filter);
+  });
+  if (state.user) {
+    renderFilesGrid();
+    renderTeamList();
+    renderChatRooms();
+  }
+}
+
+/* ================= FIREBASE HELPERS ================= */
+async function fbGet(path) {
+  const r = await fetch(`${FB_BASE}${path}`, { cache: 'no-store' });
+  if (!r.ok) throw new Error(`Firebase HTTP ${r.status}`);
+  return r.json();
+}
+
+async function fbPut(path, data) {
+  const r = await fetch(`${FB_BASE}${path}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data)
+  });
+  if (!r.ok) throw new Error(`Firebase PUT ${r.status}`);
+  return r.json();
+}
+
+async function fbPatch(path, data) {
+  const r = await fetch(`${FB_BASE}${path}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data)
+  });
+  if (!r.ok) throw new Error(`Firebase PATCH ${r.status}`);
+  return r.json();
+}
+
+async function loadUserAvatar(userObj) {
+  if (!userObj || !userObj.username) return null;
+  const keyL = userObj.username.trim().toLowerCase();
+  if (state.avatarCache[keyL]) return state.avatarCache[keyL];
+  const rawAv = String(userObj.avatar || '').trim();
+  if (!rawAv || rawAv.length <= 4) return null;
+  const filePart = rawAv.replace(/\\/g, '/').split('/').pop() || '';
+  if (!filePart) return null;
+  const safeBase = filePart.replace(/[^a-zA-Z0-9]/g, '_');
+  const candidates = [safeBase, `avatars_${safeBase}`];
+  for (const ck of candidates) {
+    try {
+      const res = await fbGet(`/general/images/${ck}.json`);
+      if (res && res.data) {
+        const ext = getExt(filePart).toLowerCase();
+        const mime = ext === 'png' ? 'image/png' : (ext === 'webp' ? 'image/webp' : 'image/jpeg');
+        const url = `data:${mime};base64,${res.data}`;
+        state.avatarCache[keyL] = url;
+        return url;
+      }
+    } catch (_) {}
+  }
+  return null;
+}
+
+/* ================= AUTH & PERMISSIONS ================= */
+function isAdmin() {
+  return state.user && String(state.user.role || '') === 'Admin';
+}
+
+function canUpload() {
+  if (!state.user) return false;
+  if (isAdmin()) return true;
+  const perms = state.user.permissions || {};
+  return perms.file_vault_upload !== false;
+}
+
+function canDelete() {
+  if (!state.user) return false;
+  if (isAdmin()) return true;
+  const perms = state.user.permissions || {};
+  return Boolean(perms.file_vault_delete);
+}
+
+function getPrivacyRule(item, isFolder) {
+  const rules = (state.vault && state.vault.privacy_rules) || {};
+  const id = item && item.id ? String(item.id).trim() : '';
+  // Check ancestor folders in stack + item itself (strictest match)
+  const keys = [];
+  for (const seg of state.folderStack) {
+    if (seg.id) keys.push(`gd_${seg.id}`);
+  }
+  if (id) keys.push(`gd_${id}`);
+  // Also check relative LAN path key in case rule was created on PC LAN mode
+  if (item && item.name) {
+    const parts = state.folderStack.slice(1).map((s) => s.name).filter(Boolean);
+    parts.push(item.name);
+    const rel = parts.join('/').toLowerCase();
+    if (rel) keys.push(`lan_${encodeBase64UrlUtf8(rel)}`);
+  }
+  let matched = null;
+  for (const k of keys) {
+    const r = rules[k];
+    if (r && (r.visibility === 'private' || r.visibility === 'shared') && r.owner) {
+      matched = r;
+    }
+  }
+  return matched;
+}
+
+function canViewItem(item, isFolder) {
+  const rule = getPrivacyRule(item, isFolder);
+  if (!rule) return true;
+  if (isAdmin()) return true;
+  const me = String((state.user && state.user.username) || '').trim().toLowerCase();
+  const owner = String(rule.owner || '').trim().toLowerCase();
+  if (me && owner && me === owner) return true;
+  if (rule.visibility === 'shared') {
+    const allowed = (rule.allowed_users || []).map((u) => String(u || '').trim().toLowerCase());
+    return allowed.includes(me);
+  }
+  return false;
+}
+
+/* ================= GOOGLE DRIVE CLOUD POOL + AUTO-FAILOVER ================= */
+function getActiveAccount() {
+  if (!state.accounts.length) return null;
+  return state.accounts.find((a) => a.id === state.activeAccId) || state.accounts[0];
+}
+
+async function ensureAccessToken(acc) {
+  if (!acc) throw new Error('No Google Drive account connected');
+  const cached = state.tokenCache[acc.id];
+  const now = Date.now() / 1000;
+  if (cached && cached.token && cached.exp > now + 90) {
+    return cached.token;
+  }
+  if (acc.access_token && Number(acc.token_expires_at || 0) > now + 120) {
+    state.tokenCache[acc.id] = { token: acc.access_token, exp: Number(acc.token_expires_at) };
+    return acc.access_token;
+  }
+  if (!acc.refresh_token || !acc.client_id) {
+    throw new Error(`Drive "${acc.label || acc.id}" needs re-auth on PC`);
+  }
+  const body = new URLSearchParams({
+    client_id: acc.client_id,
+    client_secret: acc.client_secret || '',
+    refresh_token: acc.refresh_token,
+    grant_type: 'refresh_token'
+  });
+  const resp = await fetch(GD_TOKEN_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body
+  });
+  const data = await resp.json();
+  if (!resp.ok || !data.access_token) {
+    throw new Error(data.error_description || data.error || `OAuth HTTP ${resp.status}`);
+  }
+  const exp = Math.floor(now + Number(data.expires_in || 3600));
+  state.tokenCache[acc.id] = { token: data.access_token, exp };
+  acc.access_token = data.access_token;
+  acc.token_expires_at = exp;
+  return data.access_token;
+}
+
+async function gdFetch(acc, url, opts = {}) {
+  const token = await ensureAccessToken(acc);
+  const headers = Object.assign({}, opts.headers || {}, { Authorization: `Bearer ${token}` });
+  const r = await fetch(url, Object.assign({}, opts, { headers }));
+  if (r.status === 401) {
+    delete state.tokenCache[acc.id];
+    acc.token_expires_at = 0;
+    const tok2 = await ensureAccessToken(acc);
+    const headers2 = Object.assign({}, opts.headers || {}, { Authorization: `Bearer ${tok2}` });
+    return fetch(url, Object.assign({}, opts, { headers: headers2 }));
+  }
+  return r;
+}
+
+async function refreshCloudPoolMeta(silent = false) {
+  const fv = await fbGet('/general/image_tabs/file_vault__dot__json.json');
+  state.vault = fv && typeof fv === 'object' ? fv : {};
+  state.lastVaultUpdated = Number(state.vault.gdrive_last_updated_at || 0);
+  let accs = Array.isArray(state.vault.gdrive_accounts) ? state.vault.gdrive_accounts : [];
+  if (!accs.length && state.vault.gdrive_config && state.vault.gdrive_config.refresh_token) {
+    accs = [Object.assign({ id: 'gd_primary', label: 'Drive 1' }, state.vault.gdrive_config)];
+  }
+  state.accounts = accs.filter((a) => a && (a.refresh_token || a.access_token));
+  if (!state.activeAccId || !state.accounts.some((a) => a.id === state.activeAccId)) {
+    state.activeAccId = state.vault.gdrive_active_account_id || (state.accounts[0] && state.accounts[0].id) || '';
+  }
+  updatePoolPill();
+  if (!silent && state.accounts.length && !state.folderStack.length) {
+    const acc = getActiveAccount();
+    state.folderStack = [{ id: acc.root_folder_id || 'root', name: acc.root_folder_name || 'General_2026_Hub' }];
+  }
+}
+
+function updatePoolPill() {
+  const pill = $('btn-cloud-pool');
+  const txt = $('pool-pill-text');
+  const total = state.accounts.length;
+  const healthy = state.accounts.filter((a) => !state.offlineAccIds.has(a.id)).length;
+  const degraded = total > 0 && healthy < total;
+  pill.classList.toggle('degraded', degraded);
+  if (total > 1) {
+    txt.textContent = `Cloud Pool ${healthy}/${total}`;
+  } else if (total === 1) {
+    txt.textContent = state.accounts[0].label || 'Drive 1';
+  } else {
+    txt.textContent = 'Offline';
+  }
+}
+
+async function loadCurrentFolder(showLoader = true) {
+  const grid = $('files-grid');
+  const statusEl = $('files-status');
+  if (showLoader) {
+    grid.innerHTML = '';
+    statusEl.innerHTML = `<div class="mv-loader"><div class="spinner"></div><div>${escapeHtml(t('loading'))}</div></div>`;
+    statusEl.classList.remove('hidden');
+  }
+
+  let acc = getActiveAccount();
+  if (!acc) {
+    statusEl.textContent = 'No Google Drive connected yet. Connect Google Drive in PC File Hub first.';
+    statusEl.classList.remove('hidden');
+    return;
+  }
+
+  // Try active account, auto-failover to next healthy Drive if offline!
+  const candidates = [acc, ...state.accounts.filter((a) => a.id !== acc.id)];
+  let lastErr = null;
+
+  for (const cand of candidates) {
+    try {
+      const targetFolderId = (cand.id === acc.id && state.folderStack.length)
+        ? state.folderStack[state.folderStack.length - 1].id
+        : (cand.root_folder_id || 'root');
+
+      const q = `'${targetFolderId}' in parents and trashed=false`;
+      const fields = 'files(id,name,mimeType,size,modifiedTime,thumbnailLink,hasThumbnail)';
+      const url = `${GD_FILES_URL}?q=${encodeURIComponent(q)}&fields=${encodeURIComponent(fields)}&pageSize=200&orderBy=folder,name`;
+      const resp = await gdFetch(cand, url);
+      if (!resp.ok) throw new Error(`Drive HTTP ${resp.status}`);
+      const data = await resp.json();
+
+      // Success! Update failover state if switched
+      state.offlineAccIds.delete(cand.id);
+      if (cand.id !== state.activeAccId) {
+        state.activeAccId = cand.id;
+        state.folderStack = [{ id: cand.root_folder_id || 'root', name: cand.root_folder_name || 'General_2026_Hub' }];
+        toast(`Switched to ${cand.label || 'Backup Drive'}`);
+      }
+      updatePoolPill();
+
+      // Refresh live quota in background
+      gdFetch(cand, `${GD_ABOUT_URL}?fields=storageQuota`).then((r) => r.ok ? r.json() : null).then((qData) => {
+        if (qData && qData.storageQuota) {
+          cand.quota_used = Number(qData.storageQuota.usage || 0);
+          cand.quota_limit = Number(qData.storageQuota.limit || 0);
+        }
+      }).catch(() => {});
+
+      const all = Array.isArray(data.files) ? data.files : [];
+      state.folders = all.filter((f) => f.mimeType === GD_FOLDER_MIME);
+      state.files = all.filter((f) => f.mimeType !== GD_FOLDER_MIME).map((f) => ({
+        id: f.id,
+        name: f.name || 'Untitled',
+        ext: getExt(f.name),
+        mimeType: f.mimeType || '',
+        size: Number(f.size || 0),
+        modifiedTime: f.modifiedTime || '',
+        thumbnailLink: f.thumbnailLink || '',
+        hasThumbnail: Boolean(f.hasThumbnail)
+      }));
+
+      statusEl.classList.add('hidden');
+      renderBreadcrumb();
+      renderFilesGrid();
+      return;
+    } catch (err) {
+      lastErr = err;
+      state.offlineAccIds.add(cand.id);
+      updatePoolPill();
+    }
+  }
+
+  statusEl.textContent = `Could not load Google Drive: ${lastErr ? lastErr.message : 'Network error'}`;
+  statusEl.classList.remove('hidden');
+}
+
+function renderBreadcrumb() {
+  const bar = $('breadcrumb-bar');
+  if (state.folderStack.length <= 1) {
+    bar.classList.add('hidden');
+  } else {
+    bar.classList.remove('hidden');
+    $('breadcrumb-path').textContent = state.folderStack.map((s) => s.name).join(' / ');
+  }
+}
+
+/* ================= FORMAT ICONS & THUMBNAIL ENGINE ================= */
+function makeFolderSvg() {
+  return `<svg class="tile-icon-svg" viewBox="0 0 80 68" fill="none">
+    <path d="M6 15C6 11.7 8.7 9 12 9H29L35 15H68C71.3 15 74 17.7 74 21V55C74 58.3 71.3 61 68 61H12C8.7 61 6 58.3 6 55V15Z" fill="#FBBF24"/>
+    <rect x="14" y="18" width="52" height="28" rx="4" fill="#FFFFFF" opacity="0.92"/>
+    <rect x="19" y="23" width="22" height="16" rx="2" fill="#93C5FD"/>
+    <rect x="44" y="23" width="17" height="16" rx="2" fill="#FDBA74"/>
+    <path d="M6 25C6 22.8 7.8 21 10 21H70C72.2 21 74 22.8 74 25V55C74 58.3 71.3 61 68 61H12C8.7 61 6 58.3 6 55V25Z" fill="url(#fGrad)"/>
+    <defs>
+      <linearGradient id="fGrad" x1="40" y1="21" x2="40" y2="61" gradientUnits="userSpaceOnUse">
+        <stop stop-color="#FDE047"/>
+        <stop offset="1" stop-color="#F59E0B"/>
+      </linearGradient>
+    </defs>
+  </svg>`;
+}
+
+function makeFileIconSvg(ext) {
+  let color = '#3b82f6';
+  let label = (ext || 'FILE').slice(0, 4);
+  if (ext === 'PDF') color = '#ef4444';
+  else if (ext === 'PSD' || ext === 'PSB') color = '#0284c7';
+  else if (ext === 'AI' || ext === 'CDR') color = '#f59e0b';
+  else if (ARCHIVE_EXTS.has(ext)) color = '#ca8a04';
+  else if (AUDIO_EXTS.has(ext)) color = '#0ea5e9';
+  else if (VIDEO_EXTS.has(ext)) color = '#ec4899';
+  else if (ext === 'XLS' || ext === 'XLSX' || ext === 'CSV') color = '#16a34a';
+  else if (ext === 'DOC' || ext === 'DOCX') color = '#2563eb';
+
+  if (AUDIO_EXTS.has(ext)) {
+    return `<svg class="tile-icon-svg" viewBox="0 0 64 72" fill="none">
+      <path d="M10 6C10 3.8 11.8 2 14 2H42L56 16V66C56 68.2 54.2 70 52 70H14C11.8 70 10 68.2 10 66V6Z" fill="#ffffff" stroke="#cbd5e1" stroke-width="2"/>
+      <path d="M42 2V16H56" fill="#e2e8f0"/>
+      <path d="M35 20V42.5C33.5 41.6 31.6 41.2 29.6 41.6C26 42.3 23.6 45.3 24.3 48.3C25 51.3 28.4 53.2 32 52.5C35.2 51.9 37.5 49.4 37.5 46.6V28.5L46 31.2V24.5L35 20Z" fill="#0ea5e9"/>
+      <text x="33" y="64" text-anchor="middle" font-size="11" font-weight="800" fill="#475569">${escapeHtml(label)}</text>
+    </svg>`;
+  }
+  return `<svg class="tile-icon-svg" viewBox="0 0 64 72" fill="none">
+    <path d="M10 6C10 3.8 11.8 2 14 2H42L56 16V66C56 68.2 54.2 70 52 70H14C11.8 70 10 68.2 10 66V6Z" fill="#ffffff" stroke="#cbd5e1" stroke-width="2"/>
+    <path d="M42 2V16H56" fill="#e2e8f0"/>
+    <rect x="6" y="34" width="38" height="18" rx="5" fill="${color}"/>
+    <text x="25" y="47" text-anchor="middle" font-size="11" font-weight="800" fill="#ffffff">${escapeHtml(label)}</text>
+  </svg>`;
+}
+
+// Parse embedded ID3v2 APIC album art directly from the first 512 KB of an MP3 on Google Drive!
+function extractId3AlbumArtBlob(buf) {
+  const u8 = new Uint8Array(buf);
+  if (u8.length < 16 || u8[0] !== 0x49 || u8[1] !== 0x44 || u8[2] !== 0x33) return null; // "ID3"
+  const ver = u8[3];
+  const tagSize = ((u8[6] & 0x7f) << 21) | ((u8[7] & 0x7f) << 14) | ((u8[8] & 0x7f) << 7) | (u8[9] & 0x7f);
+  const limit = Math.min(u8.length, 10 + tagSize);
+  let pos = 10;
+  while (pos + 10 < limit) {
+    const fid = String.fromCharCode(u8[pos], u8[pos + 1], u8[pos + 2], u8[pos + 3]);
+    let fsz = ver === 4
+      ? ((u8[pos + 4] & 0x7f) << 21) | ((u8[pos + 5] & 0x7f) << 14) | ((u8[pos + 6] & 0x7f) << 7) | (u8[pos + 7] & 0x7f)
+      : (u8[pos + 4] << 24) | (u8[pos + 5] << 16) | (u8[pos + 6] << 8) | u8[pos + 7];
+    if (fsz <= 0) break;
+    const bodyStart = pos + 10;
+    const bodyEnd = Math.min(limit, bodyStart + fsz);
+    if (fid === 'APIC') {
+      // Find JPEG (FF D8 FF) or PNG (89 50 4E 47) magic bytes inside APIC frame
+      for (let i = bodyStart + 2; i < bodyEnd - 4; i++) {
+        if (u8[i] === 0xff && u8[i + 1] === 0xd8 && u8[i + 2] === 0xff) {
+          return new Blob([u8.slice(i, bodyEnd)], { type: 'image/jpeg' });
+        }
+        if (u8[i] === 0x89 && u8[i + 1] === 0x50 && u8[i + 2] === 0x4e && u8[i + 3] === 0x47) {
+          return new Blob([u8.slice(i, bodyEnd)], { type: 'image/png' });
+        }
+      }
+      return null;
+    }
+    pos = bodyStart + fsz;
+  }
+  return null;
+}
+
+async function resolveFileThumbUrl(file) {
+  if (state.thumbBlobCache.has(file.id)) return state.thumbBlobCache.get(file.id);
+  const acc = getActiveAccount();
+  if (!acc) return null;
+
+  // 1. Google Drive thumbnailLink (fast for images, videos, PDFs, PSDs!)
+  if (file.thumbnailLink) {
+    const hdThumb = file.thumbnailLink.replace(/=s\d+$/, '=s400');
+    try {
+      const r = await fetch(hdThumb);
+      if (r.ok) {
+        const blob = await r.blob();
+        const url = URL.createObjectURL(blob);
+        state.thumbBlobCache.set(file.id, url);
+        return url;
+      }
+    } catch (_) {
+      // Try with Bearer token if restricted
+      try {
+        const r2 = await gdFetch(acc, hdThumb);
+        if (r2.ok) {
+          const url = URL.createObjectURL(await r2.blob());
+          state.thumbBlobCache.set(file.id, url);
+          return url;
+        }
+      } catch (__) {}
+    }
+  }
+
+  // 2. Freshly uploaded image without thumbnailLink yet -> direct media preview (<= 10 MB)
+  if (IMAGE_EXTS.has(file.ext) && file.size > 0 && file.size <= 10 * 1024 * 1024) {
+    try {
+      const r = await gdFetch(acc, `${GD_FILES_URL}/${file.id}?alt=media`);
+      if (r.ok) {
+        const url = URL.createObjectURL(await r.blob());
+        state.thumbBlobCache.set(file.id, url);
+        return url;
+      }
+    } catch (_) {}
+  }
+
+  // 3. MP3 embedded album art via 512 KB range header!
+  if (file.ext === 'MP3' && file.size > 0) {
+    try {
+      const r = await gdFetch(acc, `${GD_FILES_URL}/${file.id}?alt=media`, {
+        headers: { Range: 'bytes=0-655359' }
+      });
+      if (r.ok) {
+        const artBlob = extractId3AlbumArtBlob(await r.arrayBuffer());
+        if (artBlob) {
+          const url = URL.createObjectURL(artBlob);
+          state.thumbBlobCache.set(file.id, url);
+          return url;
+        }
+      }
+    } catch (_) {}
+  }
+
+  state.thumbBlobCache.set(file.id, null);
+  return null;
+}
+
+/* ================= RENDER FILES GRID ================= */
+function matchesFilter(item, isFolder) {
+  if (!canViewItem(item, isFolder)) return false;
+  const q = state.search.trim().toLowerCase();
+  if (q && !String(item.name || '').toLowerCase().includes(q)) return false;
+
+  const rule = getPrivacyRule(item, isFolder);
+  const isPriv = Boolean(rule);
+  if (state.filter === 'PUBLIC' && isPriv) return false;
+  if (state.filter === 'PRIVATE' && !isPriv) return false;
+  if (isFolder) {
+    return state.filter === 'ALL' || state.filter === 'PUBLIC' || state.filter === 'PRIVATE';
+  }
+  const ext = item.ext || getExt(item.name);
+  if (state.filter === 'IMAGES') return IMAGE_EXTS.has(ext);
+  if (state.filter === 'MEDIA') return VIDEO_EXTS.has(ext) || AUDIO_EXTS.has(ext);
+  if (state.filter === 'DOCS') return DOC_EXTS.has(ext) || ARCHIVE_EXTS.has(ext);
+  return true;
+}
+
+function renderFilesGrid() {
+  const grid = $('files-grid');
+  const statusEl = $('files-status');
+  grid.innerHTML = '';
+
+  const visFolders = state.folders.filter((f) => matchesFilter(f, true));
+  const visFiles = state.files.filter((f) => matchesFilter(f, false));
+
+  if (!visFolders.length && !visFiles.length) {
+    statusEl.innerHTML = escapeHtml(t('empty_folder')).replace(/\n/g, '<br>');
+    statusEl.classList.remove('hidden');
+    return;
+  }
+  statusEl.classList.add('hidden');
+
+  const frag = document.createDocumentFragment();
+
+  // Folders
+  for (const fld of visFolders) {
+    const rule = getPrivacyRule(fld, true);
+    const card = document.createElement('div');
+    card.className = 'file-card';
+    card.innerHTML = `
+      <div class="tile-thumb-box">
+        ${makeFolderSvg()}
+        ${rule ? `<span class="badge-privacy">${rule.visibility === 'shared' ? '👥' : '🔒'}</span>` : ''}
+        <button class="card-more-btn" type="button" aria-label="Menu">⋮</button>
+      </div>
+      <div class="tile-name ${rule ? rule.visibility : ''}">${escapeHtml(fld.name)}</div>
+    `;
+    card.querySelector('.card-more-btn').addEventListener('click', (e) => {
+      e.stopPropagation();
+      openItemActionsSheet(fld, true);
+    });
+    card.addEventListener('click', () => {
+      state.folderStack.push({ id: fld.id, name: fld.name });
+      loadCurrentFolder(true);
+    });
+    frag.appendChild(card);
+  }
+
+  // Files
+  const lazyQueue = [];
+  for (const file of visFiles) {
+    const rule = getPrivacyRule(file, false);
+    const isVid = VIDEO_EXTS.has(file.ext);
+    const isAud = AUDIO_EXTS.has(file.ext);
+    const card = document.createElement('div');
+    card.className = 'file-card';
+    card.innerHTML = `
+      <div class="tile-thumb-box" data-fid="${escapeHtml(file.id)}">
+        ${makeFileIconSvg(file.ext)}
+        ${rule ? `<span class="badge-privacy">${rule.visibility === 'shared' ? '👥' : '🔒'}</span>` : ''}
+        <button class="card-more-btn" type="button" aria-label="Menu">⋮</button>
+      </div>
+      <div class="tile-name ${rule ? rule.visibility : ''}">${escapeHtml(file.name)}</div>
+    `;
+    card.querySelector('.card-more-btn').addEventListener('click', (e) => {
+      e.stopPropagation();
+      openItemActionsSheet(file, false);
+    });
+    card.addEventListener('click', () => openMediaViewer(file, visFiles));
+    frag.appendChild(card);
+
+    if (file.thumbnailLink || IMAGE_EXTS.has(file.ext) || isVid || file.ext === 'MP3') {
+      lazyQueue.push({ file, box: card.querySelector('.tile-thumb-box'), isVid, isAud });
+    }
+  }
+
+  grid.appendChild(frag);
+
+  // Hydrate real thumbnails smoothly in batches of 6 so UI never stalls
+  (async () => {
+    const batch = 6;
+    for (let i = 0; i < lazyQueue.length; i += batch) {
+      await Promise.all(lazyQueue.slice(i, i + batch).map(async ({ file, box, isVid, isAud }) => {
+        if (!box.isConnected) return;
+        const url = await resolveFileThumbUrl(file);
+        if (!url || !box.isConnected) return;
+        box.classList.add('photo-fill');
+        const moreBtn = box.querySelector('.card-more-btn');
+        const privBadge = box.querySelector('.badge-privacy');
+        box.innerHTML = `<img class="tile-img" src="${url}" alt="" loading="lazy" />`;
+        if (privBadge) box.appendChild(privBadge);
+        if (moreBtn) box.appendChild(moreBtn);
+        if (isVid) {
+          box.insertAdjacentHTML('beforeend', `<span class="badge-video"><svg viewBox="0 0 16 16" width="11" height="11" fill="#fff"><path d="M4.5 2.8L13 8L4.5 13.2V2.8Z"/></svg></span>`);
+        } else if (isAud) {
+          box.insertAdjacentHTML('beforeend', `<span class="badge-audio"><svg viewBox="0 0 16 16" width="12" height="12" fill="#fff"><path d="M11 2v8.2a2.6 2.6 0 1 1-1.6-2.4V4.5L6 5.4v5.8a2.6 2.6 0 1 1-1.6-2.4V3.5L11 2z"/></svg></span>`);
+        }
+      }));
+    }
+  })();
+}
+
+/* ================= FULLSCREEN MEDIA LIGHTBOX ================= */
+function cleanupViewerBlob() {
+  if (state.activeBlobUrl) {
+    URL.revokeObjectURL(state.activeBlobUrl);
+    state.activeBlobUrl = null;
+  }
+}
+
+async function openMediaViewer(file, currentList) {
+  const viewer = $('media-viewer');
+  const stage = $('mv-stage');
+  const nav = $('mv-nav');
+  cleanupViewerBlob();
+
+  state.viewerItems = currentList || [file];
+  state.viewerIndex = Math.max(0, state.viewerItems.findIndex((f) => f.id === file.id));
+  viewer.classList.remove('hidden');
+  nav.classList.toggle('hidden', state.viewerItems.length <= 1);
+  await renderCurrentViewerItem();
+}
+
+async function renderCurrentViewerItem() {
+  const file = state.viewerItems[state.viewerIndex];
+  if (!file) return;
+  cleanupViewerBlob();
+  const stage = $('mv-stage');
+  $('mv-title').textContent = file.name;
+  $('mv-meta').textContent = `${file.ext} · ${fmtSize(file.size)}`;
+  stage.innerHTML = `<div class="mv-loader"><div class="spinner"></div><div>Loading...</div></div>`;
+
+  const acc = getActiveAccount();
+  if (!acc) return;
+
+  try {
+    if (IMAGE_EXTS.has(file.ext)) {
+      const r = await gdFetch(acc, `${GD_FILES_URL}/${file.id}?alt=media`);
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const url = URL.createObjectURL(await r.blob());
+      state.activeBlobUrl = url;
+      stage.innerHTML = `<img src="${url}" alt="${escapeHtml(file.name)}" />`;
+    } else if (VIDEO_EXTS.has(file.ext)) {
+      const r = await gdFetch(acc, `${GD_FILES_URL}/${file.id}?alt=media`);
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const url = URL.createObjectURL(await r.blob());
+      state.activeBlobUrl = url;
+      stage.innerHTML = `<video src="${url}" controls autoplay playsinline webkit-playsinline></video>`;
+    } else if (AUDIO_EXTS.has(file.ext)) {
+      const r = await gdFetch(acc, `${GD_FILES_URL}/${file.id}?alt=media`);
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const buf = await r.arrayBuffer();
+      const mime = file.mimeType || 'audio/mpeg';
+      const url = URL.createObjectURL(new Blob([buf], { type: mime }));
+      state.activeBlobUrl = url;
+      let coverUrl = state.thumbBlobCache.get(file.id) || null;
+      if (!coverUrl && file.ext === 'MP3') {
+        const art = extractId3AlbumArtBlob(buf);
+        if (art) coverUrl = URL.createObjectURL(art);
+      }
+      stage.innerHTML = `
+        <div class="mv-audio-card">
+          <div class="mv-audio-cover">${coverUrl ? `<img src="${coverUrl}" alt="" />` : '🎵'}</div>
+          <audio src="${url}" controls autoplay></audio>
+        </div>
+      `;
+    } else if (file.thumbnailLink && (file.ext === 'PDF' || file.ext === 'PSD' || file.ext === 'AI')) {
+      const hd = file.thumbnailLink.replace(/=s\d+$/, '=s1200');
+      stage.innerHTML = `<img src="${hd}" alt="${escapeHtml(file.name)}" />`;
+    } else {
+      stage.innerHTML = `
+        <div class="mv-file-card">
+          <div class="big-ic">📄</div>
+          <div class="fname">${escapeHtml(file.name)}</div>
+          <div class="finfo">${escapeHtml(file.ext)} · ${escapeHtml(fmtSize(file.size))}</div>
+          <button class="mv-dl-cta" id="mv-card-dl" type="button">⬇ ${escapeHtml(t('download'))}</button>
+        </div>
+      `;
+      $('mv-card-dl').addEventListener('click', () => downloadOrShareFile(file));
+    }
+  } catch (err) {
+    stage.innerHTML = `
+      <div class="mv-file-card">
+        <div class="big-ic">⚠️</div>
+        <div class="fname">${escapeHtml(file.name)}</div>
+        <div class="finfo">${escapeHtml(err.message)}</div>
+        <button class="mv-dl-cta" id="mv-card-dl" type="button">⬇ ${escapeHtml(t('download'))}</button>
+      </div>
+    `;
+    $('mv-card-dl').addEventListener('click', () => downloadOrShareFile(file));
+  }
+}
+
+async function downloadOrShareFile(file, preferShare = false) {
+  const acc = getActiveAccount();
+  if (!acc) return;
+  toast(`Downloading ${file.name}...`, 4000);
+  try {
+    const r = await gdFetch(acc, `${GD_FILES_URL}/${file.id}?alt=media`);
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const blob = await r.blob();
+    if (preferShare && navigator.share && navigator.canShare) {
+      const fObj = new File([blob], file.name, { type: blob.type || file.mimeType || 'application/octet-stream' });
+      if (navigator.canShare({ files: [fObj] })) {
+        await navigator.share({ files: [fObj], title: file.name });
+        return;
+      }
+    }
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = file.name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    toast(`Saved ${file.name}`);
+  } catch (err) {
+    toast(`Error: ${err.message}`);
+  }
+}
+
+/* ================= UPLOAD & FILE MUTATIONS (AUTO-SYNC TO PC!) ================= */
+async function notifyVaultChanged(activityEv = null) {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const patch = { gdrive_last_updated_at: nowSec };
+  if (activityEv) {
+    const logs = Array.isArray(state.vault && state.vault.activity_log) ? [...state.vault.activity_log] : [];
+    logs.unshift(activityEv);
+    patch.activity_log = logs.slice(0, 40);
+    if (state.vault) state.vault.activity_log = patch.activity_log;
+  }
+  state.lastVaultUpdated = nowSec;
+  try {
+    await fbPatch('/general/image_tabs/file_vault__dot__json.json', patch);
+    await fbPatch('/general/metadata.json', { last_updated: new Date().toISOString(), by: state.user.username });
+  } catch (_) {}
+}
+
+async function uploadSelectedFiles(fileList) {
+  if (!canUpload()) {
+    toast(t('no_perm_upload'));
+    return;
+  }
+  const files = Array.from(fileList || []);
+  if (!files.length) return;
+  const acc = getActiveAccount();
+  if (!acc) return;
+  const parentId = state.folderStack.length ? state.folderStack[state.folderStack.length - 1].id : (acc.root_folder_id || 'root');
+
+  const bar = $('upload-progress-bar');
+  const lbl = $('up-label');
+  const pctEl = $('up-pct');
+  const fill = $('up-fill');
+  bar.classList.remove('hidden');
+
+  let uploadedCount = 0;
+  for (let i = 0; i < files.length; i++) {
+    const f = files[i];
+    lbl.textContent = `⬆ (${i + 1}/${files.length}) ${f.name}`;
+    pctEl.textContent = '0%';
+    fill.style.width = '5%';
+
+    try {
+      const token = await ensureAccessToken(acc);
+      const meta = { name: f.name, parents: [parentId] };
+
+      if (f.size <= 5 * 1024 * 1024) {
+        // Fast single-shot multipart upload
+        const form = new FormData();
+        form.append('metadata', new Blob([JSON.stringify(meta)], { type: 'application/json' }));
+        form.append('file', f);
+        await new Promise((resolve, reject) => {
+          const xhr = new XMLHttpRequest();
+          xhr.open('POST', `${GD_UPLOAD_URL}?uploadType=multipart&fields=id,name,size`);
+          xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+          xhr.upload.onprogress = (ev) => {
+            if (ev.lengthComputable) {
+              const p = Math.min(99, Math.round((ev.loaded / ev.total) * 100));
+              pctEl.textContent = `${p}%`;
+              fill.style.width = `${p}%`;
+            }
+          };
+          xhr.onload = () => (xhr.status >= 200 && xhr.status < 300) ? resolve() : reject(new Error(`HTTP ${xhr.status}`));
+          xhr.onerror = () => reject(new Error('Network error'));
+          xhr.send(form);
+        });
+      } else {
+        // Resumable upload for large videos/files
+        const initResp = await fetch(`${GD_UPLOAD_URL}?uploadType=resumable&fields=id,name,size`, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/json; charset=UTF-8',
+            'X-Upload-Content-Type': f.type || 'application/octet-stream',
+            'X-Upload-Content-Length': String(f.size)
+          },
+          body: JSON.stringify(meta)
+        });
+        if (!initResp.ok) throw new Error(`Init HTTP ${initResp.status}`);
+        const uploadUri = initResp.headers.get('Location');
+        await new Promise((resolve, reject) => {
+          const xhr = new XMLHttpRequest();
+          xhr.open('PUT', uploadUri);
+          xhr.setRequestHeader('Content-Type', f.type || 'application/octet-stream');
+          xhr.upload.onprogress = (ev) => {
+            if (ev.lengthComputable) {
+              const p = Math.min(99, Math.round((ev.loaded / ev.total) * 100));
+              pctEl.textContent = `${p}%`;
+              fill.style.width = `${p}%`;
+            }
+          };
+          xhr.onload = () => (xhr.status >= 200 && xhr.status < 300) ? resolve() : reject(new Error(`HTTP ${xhr.status}`));
+          xhr.onerror = () => reject(new Error('Network error'));
+          xhr.send(f);
+        });
+      }
+
+      uploadedCount++;
+      fill.style.width = '100%';
+      pctEl.textContent = '100%';
+      await notifyVaultChanged({
+        user: state.user.username,
+        action: 'upload',
+        name: f.name,
+        size: f.size,
+        is_dir: false,
+        ts: Math.floor(Date.now() / 1000)
+      });
+    } catch (err) {
+      toast(`Upload failed (${f.name}): ${err.message}`, 3500);
+    }
+  }
+
+  setTimeout(() => bar.classList.add('hidden'), 900);
+  if (uploadedCount > 0) {
+    toast(`✅ Uploaded ${uploadedCount} file(s)!`);
+    loadCurrentFolder(false);
+  }
+}
+
+async function createFolderPrompt() {
+  if (!canUpload()) { toast(t('no_perm_upload')); return; }
+  const name = prompt(t('folder_prompt'));
+  if (!name || !name.trim()) return;
+  const acc = getActiveAccount();
+  if (!acc) return;
+  const parentId = state.folderStack.length ? state.folderStack[state.folderStack.length - 1].id : (acc.root_folder_id || 'root');
+  try {
+    const r = await gdFetch(acc, GD_FILES_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: name.trim(), mimeType: GD_FOLDER_MIME, parents: [parentId] })
+    });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    await notifyVaultChanged({
+      user: state.user.username,
+      action: 'upload',
+      name: name.trim(),
+      size: 0,
+      is_dir: true,
+      ts: Math.floor(Date.now() / 1000)
+    });
+    toast(`📁 Created "${name.trim()}"`);
+    loadCurrentFolder(false);
+  } catch (err) {
+    toast(`Error: ${err.message}`);
+  }
+}
+
+async function renameItem(item) {
+  const newName = prompt(t('rename_prompt'), item.name);
+  if (!newName || !newName.trim() || newName.trim() === item.name) return;
+  const acc = getActiveAccount();
+  try {
+    const r = await gdFetch(acc, `${GD_FILES_URL}/${item.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: newName.trim() })
+    });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    await notifyVaultChanged();
+    toast(`Renamed to ${newName.trim()}`);
+    loadCurrentFolder(false);
+  } catch (err) {
+    toast(`Error: ${err.message}`);
+  }
+}
+
+async function deleteItem(item) {
+  if (!canDelete()) { toast(t('no_perm_delete')); return; }
+  if (!confirm(`${t('confirm_del')}\n\n${item.name}`)) return;
+  const acc = getActiveAccount();
+  try {
+    const r = await gdFetch(acc, `${GD_FILES_URL}/${item.id}`, { method: 'DELETE' });
+    if (!r.ok && r.status !== 204) throw new Error(`HTTP ${r.status}`);
+    // Record tombstone so PC LAN mirror deletes it too instead of re-uploading!
+    const parts = state.folderStack.slice(1).map((s) => s.name).filter(Boolean);
+    parts.push(item.name);
+    const rel = parts.join('/').toLowerCase();
+    if (rel) {
+      const tKey = `lan_${encodeBase64UrlUtf8(rel)}`;
+      const tombs = Object.assign({}, (state.vault && state.vault.mirror_tombstones) || {});
+      tombs[tKey] = Math.floor(Date.now() / 1000);
+      await fbPatch('/general/image_tabs/file_vault__dot__json.json', { mirror_tombstones: tombs });
+    }
+    await notifyVaultChanged();
+    toast(`🗑️ Deleted ${item.name}`);
+    $('media-viewer').classList.add('hidden');
+    cleanupViewerBlob();
+    loadCurrentFolder(false);
+  } catch (err) {
+    toast(`Error: ${err.message}`);
+  }
+}
+
+async function setItemPrivacy(item, visibility) {
+  const rules = Object.assign({}, (state.vault && state.vault.privacy_rules) || {});
+  const gdKey = `gd_${item.id}`;
+  const parts = state.folderStack.slice(1).map((s) => s.name).filter(Boolean);
+  parts.push(item.name);
+  const rel = parts.join('/').toLowerCase();
+  const lanKey = rel ? `lan_${encodeBase64UrlUtf8(rel)}` : '';
+
+  if (visibility === 'public') {
+    delete rules[gdKey];
+    if (lanKey) delete rules[lanKey];
+  } else {
+    const entry = {
+      visibility: 'private',
+      owner: state.user.username,
+      updated_at: Math.floor(Date.now() / 1000)
+    };
+    rules[gdKey] = entry;
+    if (lanKey) rules[lanKey] = entry;
+  }
+  if (state.vault) state.vault.privacy_rules = rules;
+  await fbPatch('/general/image_tabs/file_vault__dot__json.json', { privacy_rules: rules });
+  await notifyVaultChanged();
+  toast(visibility === 'public' ? '🌐 Public' : '🔒 Private');
+  renderFilesGrid();
+}
+
+/* ================= BOTTOM SHEETS ================= */
+function openSheet(html, bindFn) {
+  $('sheet-content').innerHTML = html;
+  $('sheet-backdrop').classList.remove('hidden');
+  if (bindFn) bindFn($('sheet-content'));
+}
+
+function closeSheet() {
+  $('sheet-backdrop').classList.add('hidden');
+}
+
+function openUploadSheet() {
+  if (!canUpload()) { toast(t('no_perm_upload')); return; }
+  openSheet(`
+    <h3 class="sheet-title">${escapeHtml(t('upload_title'))}</h3>
+    <button class="sheet-btn" id="sh-up-media" type="button">🖼️ <span>${escapeHtml(t('upload_photos'))}</span></button>
+    <button class="sheet-btn" id="sh-up-any" type="button">📎 <span>${escapeHtml(t('upload_files'))}</span></button>
+    <button class="sheet-btn" id="sh-mk-dir" type="button">📁 <span>${escapeHtml(t('new_folder'))}</span></button>
+  `, (root) => {
+    root.querySelector('#sh-up-media').addEventListener('click', () => { closeSheet(); $('inp-upload-media').click(); });
+    root.querySelector('#sh-up-any').addEventListener('click', () => { closeSheet(); $('inp-upload-any').click(); });
+    root.querySelector('#sh-mk-dir').addEventListener('click', () => { closeSheet(); createFolderPrompt(); });
+  });
+}
+
+function openDriveSwitcherSheet() {
+  const rows = state.accounts.map((a) => {
+    const isAct = a.id === state.activeAccId;
+    const isOff = state.offlineAccIds.has(a.id);
+    const dot = isOff ? '🔴' : (isAct ? '🟢' : '⚪');
+    const q = fmtQuota(a.quota_used, a.quota_limit);
+    return `
+      <button class="sheet-btn ${isAct ? 'active-row' : ''}" data-acc="${escapeHtml(a.id)}" type="button">
+        <span>${dot} ${escapeHtml(a.label || 'Drive')}</span>
+        <span class="sheet-btn-sub">${escapeHtml(q || a.account_email || '')}</span>
+      </button>
+    `;
+  }).join('');
+
+  openSheet(`
+    <h3 class="sheet-title">🛡️ ${escapeHtml(t('drive_pool'))}</h3>
+    ${rows || '<p style="color:#94a3b8;font-size:13px;">No Google Drive accounts configured.</p>'}
+  `, (root) => {
+    root.querySelectorAll('[data-acc]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = btn.dataset.acc;
+        const acc = state.accounts.find((a) => a.id === id);
+        if (acc) {
+          state.activeAccId = acc.id;
+          state.folderStack = [{ id: acc.root_folder_id || 'root', name: acc.root_folder_name || 'General_2026_Hub' }];
+          updatePoolPill();
+          closeSheet();
+          loadCurrentFolder(true);
+        }
+      });
+    });
+  });
+}
+
+function openItemActionsSheet(item, isFolder) {
+  const rule = getPrivacyRule(item, isFolder);
+  openSheet(`
+    <h3 class="sheet-title">${isFolder ? '📁' : '📄'} ${escapeHtml(item.name)}</h3>
+    ${!isFolder ? `<button class="sheet-btn" id="act-dl" type="button">⬇ <span>${escapeHtml(t('download'))}</span></button>` : ''}
+    ${!isFolder && navigator.share ? `<button class="sheet-btn" id="act-share" type="button">📤 <span>${escapeHtml(t('share'))}</span></button>` : ''}
+    ${canUpload() ? `<button class="sheet-btn" id="act-ren" type="button">✏️ <span>${escapeHtml(t('rename'))}</span></button>` : ''}
+    ${(isAdmin() || canUpload()) ? `
+      <button class="sheet-btn" id="act-priv" type="button">
+        🔐 <span>${escapeHtml(t('privacy'))}</span>
+        <span class="sheet-btn-sub">${rule ? '🔒 Private' : '🌐 Public'}</span>
+      </button>
+    ` : ''}
+    ${canDelete() ? `<button class="sheet-btn danger" id="act-del" type="button">🗑️ <span>${escapeHtml(t('delete'))}</span></button>` : ''}
+  `, (root) => {
+    const dl = root.querySelector('#act-dl');
+    if (dl) dl.addEventListener('click', () => { closeSheet(); downloadOrShareFile(item, false); });
+    const sh = root.querySelector('#act-share');
+    if (sh) sh.addEventListener('click', () => { closeSheet(); downloadOrShareFile(item, true); });
+    const rn = root.querySelector('#act-ren');
+    if (rn) rn.addEventListener('click', () => { closeSheet(); renameItem(item); });
+    const pv = root.querySelector('#act-priv');
+    if (pv) pv.addEventListener('click', () => {
+      closeSheet();
+      openSheet(`
+        <h3 class="sheet-title">🔐 ${escapeHtml(t('privacy'))}</h3>
+        <button class="sheet-btn ${!rule ? 'active-row' : ''}" id="p-pub" type="button">${escapeHtml(t('vis_public'))}</button>
+        <button class="sheet-btn ${rule ? 'active-row' : ''}" id="p-pri" type="button">${escapeHtml(t('vis_private'))}</button>
+      `, (r2) => {
+        r2.querySelector('#p-pub').addEventListener('click', () => { closeSheet(); setItemPrivacy(item, 'public'); });
+        r2.querySelector('#p-pri').addEventListener('click', () => { closeSheet(); setItemPrivacy(item, 'private'); });
+      });
+    });
+    const del = root.querySelector('#act-del');
+    if (del) del.addEventListener('click', () => { closeSheet(); deleteItem(item); });
+  });
+}
+
+function openProfileSheet() {
+  const u = state.user;
+  openSheet(`
+    <h3 class="sheet-title">${isAdmin() ? '👑' : '👤'} ${escapeHtml(u.username)} <span style="font-size:12px;color:#38bdf8;">(${escapeHtml(u.role)})</span></h3>
+    <div style="display:flex;gap:8px;margin-bottom:14px;">
+      <button class="lang-btn ${state.lang === 'km' ? 'active' : ''}" data-setlang="km" style="flex:1;padding:9px;">ខ្មែរ (KM)</button>
+      <button class="lang-btn ${state.lang === 'en' ? 'active' : ''}" data-setlang="en" style="flex:1;padding:9px;">English (EN)</button>
+      <button class="lang-btn ${state.lang === 'zh' ? 'active' : ''}" data-setlang="zh" style="flex:1;padding:9px;">中文</button>
+    </div>
+    <button class="sheet-btn danger" id="btn-logout" type="button">🚪 <span>${escapeHtml(t('sign_out'))}</span></button>
+  `, (root) => {
+    root.querySelectorAll('[data-setlang]').forEach((b) => {
+      b.addEventListener('click', () => {
+        applyLanguage(b.dataset.setlang);
+        closeSheet();
+      });
+    });
+    root.querySelector('#btn-logout').addEventListener('click', () => {
+      localStorage.removeItem('fh_saved_user');
+      clearInterval(state.chatPollTimer);
+      state.user = null;
+      closeSheet();
+      $('app-shell').classList.add('hidden');
+      $('login-screen').classList.remove('hidden');
+    });
+  });
+}
+
+/* ================= TEAM MEMBERS VIEW ================= */
+function renderTeamList() {
+  const list = $('team-list');
+  if (!list) return;
+  const active = state.users.filter((u) => u && u.username && !u.blocked);
+  const admins = active.filter((u) => u.role === 'Admin').sort((a, b) => a.username.localeCompare(b.username));
+  const members = active.filter((u) => u.role !== 'Admin').sort((a, b) => a.username.localeCompare(b.username));
+  const ordered = [...admins, ...members];
+  $('team-count-pill').textContent = `👑 ${admins.length} · 👤 ${members.length}`;
+
+  const meL = state.user ? state.user.username.toLowerCase() : '';
+  list.innerHTML = ordered.map((u) => {
+    const adm = u.role === 'Admin';
+    const isMe = u.username.toLowerCase() === meL;
+    const avUrl = state.avatarCache[u.username.toLowerCase()];
+    const init = (u.username[0] || 'U').toUpperCase();
+    return `
+      <div class="member-card ${adm ? 'admin' : ''}">
+        <div class="member-av">${avUrl ? `<img src="${avUrl}" alt="" />` : escapeHtml(init)}</div>
+        <div class="member-meta">
+          <div class="member-name">${escapeHtml(u.username)} ${isMe ? `<span style="color:#10b981;font-size:11px;">● ${escapeHtml(t('you_tag'))}</span>` : ''}</div>
+          <div class="member-role">${escapeHtml(adm ? t('admin_role') : t('member_role'))}</div>
+        </div>
+        ${!isMe ? `<button class="member-msg-btn" data-dm="${escapeHtml(u.username)}" type="button">💬 ${escapeHtml(t('msg_btn'))}</button>` : ''}
+      </div>
+    `;
+  }).join('');
+
+  list.querySelectorAll('[data-dm]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const target = btn.dataset.dm;
+      switchTab('chat');
+      openChatThread(makeDmRoomId(state.user.username, target), target);
+    });
+  });
+}
+
+/* ================= TEAM CHAT (/general_chat) ================= */
+async function syncChatMeta() {
+  try {
+    const [rooms, meta] = await Promise.all([
+      fbGet('/general_chat/rooms.json').catch(() => null),
+      fbGet('/general_chat/rooms_meta.json').catch(() => null)
+    ]);
+    state.chatRooms = Object.assign({
+      group_team_all: { id: 'group_team_all', type: 'group', name: 'Team General', icon: '📢', members: ['__ALL__'] }
+    }, rooms || {});
+    state.chatMeta = meta || {};
+    updateUnreadBadge();
+    if (state.activeTab === 'chat' && !state.chatActiveRoomId) {
+      renderChatRooms();
+    }
+  } catch (_) {}
+}
+
+function getAllVisibleChatRooms() {
+  const out = [];
+  for (const [rid, r] of Object.entries(state.chatRooms)) {
+    out.push({ id: rid, name: r.name || rid, icon: r.icon || '📢', isDm: false });
+  }
+  const me = state.user ? state.user.username : '';
+  for (const u of state.users) {
+    if (!u || !u.username || u.blocked || u.username.toLowerCase() === me.toLowerCase()) continue;
+    const dmId = makeDmRoomId(me, u.username);
+    out.push({ id: dmId, name: u.username, icon: (u.username[0] || 'U').toUpperCase(), isDm: true, targetUser: u.username });
+  }
+  return out;
+}
+
+function updateUnreadBadge() {
+  let unread = 0;
+  const meL = state.user ? state.user.username.toLowerCase() : '';
+  for (const r of getAllVisibleChatRooms()) {
+    const m = state.chatMeta[makeSafeKey(r.id)];
+    if (!m || !m.last_ts) continue;
+    const lastSeen = Number(state.chatReadMap[r.id] || 0);
+    if (Number(m.last_ts) > lastSeen && String(m.last_sender || '').toLowerCase() !== meL) {
+      unread++;
+    }
+  }
+  const badge = $('chat-unread-badge');
+  if (unread > 0) {
+    badge.textContent = unread > 99 ? '99+' : String(unread);
+    badge.classList.remove('hidden');
+  } else {
+    badge.classList.add('hidden');
+  }
+}
+
+function renderChatRooms() {
+  const list = $('chat-rooms-list');
+  if (!list) return;
+  const rooms = getAllVisibleChatRooms();
+  const meL = state.user ? state.user.username.toLowerCase() : '';
+  list.innerHTML = rooms.map((r) => {
+    const m = state.chatMeta[makeSafeKey(r.id)];
+    const hasUnread = m && Number(m.last_ts || 0) > Number(state.chatReadMap[r.id] || 0) && String(m.last_sender || '').toLowerCase() !== meL;
+    const avUrl = r.isDm ? state.avatarCache[r.name.toLowerCase()] : null;
+    const sub = m && m.last_sender ? `${m.last_sender} · ${new Date(m.last_ts * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : (r.isDm ? 'Direct Message' : 'Group Chat');
+    return `
+      <div class="room-row" data-rid="${escapeHtml(r.id)}" data-rname="${escapeHtml(r.name)}">
+        <div class="room-avatar">${avUrl ? `<img src="${avUrl}" alt="" />` : escapeHtml(r.icon)}</div>
+        <div class="room-info">
+          <div class="room-name">${escapeHtml(r.name)}</div>
+          <div class="room-sub">${escapeHtml(sub)}</div>
+        </div>
+        ${hasUnread ? `<span class="room-unread">1</span>` : ''}
+      </div>
+    `;
+  }).join('');
+
+  list.querySelectorAll('.room-row').forEach((row) => {
+    row.addEventListener('click', () => openChatThread(row.dataset.rid, row.dataset.rname));
+  });
+}
+
+async function openChatThread(roomId, roomName) {
+  state.chatActiveRoomId = roomId;
+  $('chat-rooms-view').classList.add('hidden');
+  $('chat-thread-view').classList.remove('hidden');
+  $('chat-thread-title').textContent = roomName || roomId;
+  await refreshActiveChatMessages(true);
+}
+
+async function refreshActiveChatMessages(scrollBottom = false) {
+  if (!state.chatActiveRoomId) return;
+  const safeRid = makeSafeKey(state.chatActiveRoomId);
+  const raw = await fbGet(`/general_chat/messages/${safeRid}.json`).catch(() => null);
+  const msgs = raw && typeof raw === 'object' ? Object.values(raw).filter(Boolean) : [];
+  msgs.sort((a, b) => Number(a.ts || 0) - Number(b.ts || 0));
+  const latest = msgs.slice(-80);
+  if (latest.length) {
+    state.chatReadMap[state.chatActiveRoomId] = Number(latest[latest.length - 1].ts || Date.now() / 1000);
+    localStorage.setItem('fh_chat_read', JSON.stringify(state.chatReadMap));
+    updateUnreadBadge();
+  }
+
+  const box = $('chat-messages');
+  const meL = state.user.username.toLowerCase();
+  box.innerHTML = latest.map((m) => {
+    const isMe = String(m.sender || '').toLowerCase() === meL;
+    const tStr = m.ts ? new Date(Number(m.ts) * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+    const mediaTag = m.media_id ? `<div class="chat-media-slot" data-mid="${escapeHtml(m.media_id)}">📷 ${escapeHtml(m.media_name || 'Media')}</div>` : '';
+    return `
+      <div class="msg-bubble ${isMe ? 'me' : ''}">
+        <div class="msg-sender">${escapeHtml(m.sender || 'User')}</div>
+        ${m.text ? `<div>${escapeHtml(m.text)}</div>` : ''}
+        ${mediaTag}
+        <div class="msg-time">${escapeHtml(tStr)}</div>
+      </div>
+    `;
+  }).join('');
+
+  // Load any attached chat images lazily
+  box.querySelectorAll('.chat-media-slot').forEach(async (slot) => {
+    const mid = slot.dataset.mid;
+    try {
+      const md = await fbGet(`/general_chat/media/${makeSafeKey(mid)}.json`);
+      if (md && md.b64 && IMAGE_EXTS.has(String(md.ext || '').toUpperCase())) {
+        const mime = md.ext.toLowerCase() === 'png' ? 'image/png' : 'image/jpeg';
+        slot.innerHTML = `<img class="msg-img" src="data:${mime};base64,${md.b64}" alt="" />`;
+      }
+    } catch (_) {}
+  });
+
+  if (scrollBottom) box.scrollTop = box.scrollHeight;
+}
+
+async function sendTextMessage(text) {
+  if (!state.chatActiveRoomId || !text.trim()) return;
+  const ts = Date.now() / 1000;
+  const mid = `${Math.floor(ts * 1000)}_${Math.random().toString(16).slice(2, 8)}`;
+  const safeRid = makeSafeKey(state.chatActiveRoomId);
+  const payload = {
+    id: mid,
+    room_id: state.chatActiveRoomId,
+    sender: state.user.username,
+    role: state.user.role,
+    text: text.trim(),
+    ts
+  };
+  await fbPut(`/general_chat/messages/${safeRid}/${mid}.json`, payload);
+  await fbPut(`/general_chat/rooms_meta/${safeRid}.json`, { room_id: state.chatActiveRoomId, last_ts: ts, last_sender: state.user.username });
+  await fbPut('/general_chat/ping.json', { ts, by: state.user.username });
+  await refreshActiveChatMessages(true);
+}
+
+async function sendPhotoMessage(file) {
+  if (!state.chatActiveRoomId || !file) return;
+  if (file.size > 5.5 * 1024 * 1024) {
+    toast('Photo too large for chat (max 5.5 MB). Upload to File Hub instead!');
+    return;
+  }
+  toast('Sending photo...');
+  const buf = await file.arrayBuffer();
+  const bytes = new Uint8Array(buf);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  const b64 = btoa(bin);
+  const ts = Date.now() / 1000;
+  const mediaId = `m_${Math.floor(ts * 1000)}_${Math.random().toString(16).slice(2, 8)}`;
+  const ext = getExt(file.name);
+  await fbPut(`/general_chat/media/${makeSafeKey(mediaId)}.json`, {
+    id: mediaId, name: file.name, ext, size: file.size, b64
+  });
+  const mid = `${Math.floor(ts * 1000)}_${Math.random().toString(16).slice(2, 8)}`;
+  const safeRid = makeSafeKey(state.chatActiveRoomId);
+  await fbPut(`/general_chat/messages/${safeRid}/${mid}.json`, {
+    id: mid, room_id: state.chatActiveRoomId, sender: state.user.username, role: state.user.role,
+    text: '', media_id: mediaId, media_name: file.name, media_ext: ext, ts
+  });
+  await fbPut(`/general_chat/rooms_meta/${safeRid}.json`, { room_id: state.chatActiveRoomId, last_ts: ts, last_sender: state.user.username });
+  await fbPut('/general_chat/ping.json', { ts, by: state.user.username });
+  await refreshActiveChatMessages(true);
+}
+
+/* ================= NAVIGATION & BACKGROUND REAL-TIME POLLING ================= */
+function switchTab(tab) {
+  if (tab === 'upload') {
+    openUploadSheet();
+    return;
+  }
+  state.activeTab = tab;
+  document.querySelectorAll('.bottom-nav .nav-item').forEach((b) => {
+    b.classList.toggle('active', b.dataset.tab === tab);
+  });
+  $('view-files').classList.toggle('hidden', tab !== 'files');
+  $('view-chat').classList.toggle('hidden', tab !== 'chat');
+  $('view-team').classList.toggle('hidden', tab !== 'team');
+  $('files-header-controls').classList.toggle('hidden', tab !== 'files');
+
+  if (tab === 'chat') {
+    syncChatMeta();
+    if (!state.chatActiveRoomId) renderChatRooms();
+  } else if (tab === 'team') {
+    renderTeamList();
+  }
+}
+
+function startLivePolling() {
+  clearInterval(state.chatPollTimer);
+  state.chatPollTimer = setInterval(async () => {
+    if (!state.user || document.hidden) return;
+    try {
+      const ping = await fbGet('/general_chat/ping.json');
+      const pts = Number((ping && ping.ts) || ping || 0);
+      if (pts > state.lastChatPing) {
+        state.lastChatPing = pts;
+        await syncChatMeta();
+        if (state.activeTab === 'chat' && state.chatActiveRoomId) {
+          await refreshActiveChatMessages(true);
+        }
+      }
+    } catch (_) {}
+    try {
+      const lu = await fbGet('/general/image_tabs/file_vault__dot__json/gdrive_last_updated_at.json');
+      const lnum = Number(lu || 0);
+      if (lnum > state.lastVaultUpdated) {
+        state.lastVaultUpdated = lnum;
+        await refreshCloudPoolMeta(true);
+        if (state.activeTab === 'files') {
+          await loadCurrentFolder(false);
+        }
+      }
+    } catch (_) {}
+  }, 6000);
+}
+
+/* ================= SIGN IN FLOW ================= */
+async function enterApp(userObj, allUsers) {
+  state.user = userObj;
+  state.users = allUsers;
+  localStorage.setItem('fh_saved_user', JSON.stringify({ username: userObj.username, password: userObj.password }));
+
+  $('login-screen').classList.add('hidden');
+  $('app-shell').classList.remove('hidden');
+
+  const avBtn = $('btn-profile-avatar');
+  avBtn.classList.toggle('admin', isAdmin());
+  $('header-avatar-fallback').textContent = (userObj.username[0] || 'U').toUpperCase();
+
+  // Load avatars for header + team asynchronously
+  Promise.all(allUsers.map((u) => loadUserAvatar(u))).then(() => {
+    const myAv = state.avatarCache[userObj.username.toLowerCase()];
+    if (myAv) {
+      $('header-avatar-img').src = myAv;
+      $('header-avatar-img').classList.remove('hidden');
+      $('header-avatar-fallback').classList.add('hidden');
+    }
+    renderTeamList();
+    renderChatRooms();
+  });
+
+  await refreshCloudPoolMeta(false);
+  await loadCurrentFolder(true);
+  await syncChatMeta();
+  renderTeamList();
+  startLivePolling();
+}
+
+async function handleLogin(username, password, silent = false) {
+  const errEl = $('login-error');
+  const btn = $('btn-login');
+  errEl.classList.add('hidden');
+  if (!silent) btn.disabled = true;
+  try {
+    const users = await fbGet('/general/users.json');
+    const arr = Array.isArray(users) ? users : [];
+    const match = arr.find((u) =>
+      u && String(u.username || '').trim().toLowerCase() === String(username || '').trim().toLowerCase() &&
+      String(u.password || '') === String(password || '')
+    );
+    if (!match) {
+      if (!silent) { errEl.textContent = t('bad_login'); errEl.classList.remove('hidden'); }
+      return false;
+    }
+    if (match.blocked) {
+      if (!silent) { errEl.textContent = t('blocked_login'); errEl.classList.remove('hidden'); }
+      return false;
+    }
+    const isAdm = match.role === 'Admin';
+    const perms = match.permissions || {};
+    if (!isAdm && perms.file_vault === false) {
+      if (!silent) { errEl.textContent = t('no_vault_perm'); errEl.classList.remove('hidden'); }
+      return false;
+    }
+    await enterApp(match, arr);
+    return true;
+  } catch (err) {
+    if (!silent) { errEl.textContent = `Connection error: ${err.message}`; errEl.classList.remove('hidden'); }
+    return false;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+/* ================= WIRE DOM EVENTS ================= */
+function init() {
+  applyLanguage(state.lang);
+
+  // Register Service Worker for PWA installability on Android & iOS
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  }
+
+  document.querySelectorAll('.lang-btn').forEach((b) => {
+    b.addEventListener('click', () => applyLanguage(b.dataset.lang));
+  });
+
+  $('login-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    handleLogin($('inp-username').value, $('inp-password').value, false);
+  });
+
+  $('btn-cloud-pool').addEventListener('click', openDriveSwitcherSheet);
+  $('btn-profile-avatar').addEventListener('click', openProfileSheet);
+
+  $('inp-search').addEventListener('input', (e) => {
+    state.search = e.target.value;
+    $('btn-search-clear').classList.toggle('hidden', !state.search);
+    renderFilesGrid();
+  });
+  $('btn-search-clear').addEventListener('click', () => {
+    state.search = '';
+    $('inp-search').value = '';
+    $('btn-search-clear').classList.add('hidden');
+    renderFilesGrid();
+  });
+  $('btn-refresh').addEventListener('click', async () => {
+    await refreshCloudPoolMeta(true);
+    await loadCurrentFolder(true);
+    toast('Refreshed');
+  });
+
+  document.querySelectorAll('#filter-chips .chip').forEach((chip) => {
+    chip.addEventListener('click', () => {
+      state.filter = chip.dataset.filter;
+      document.querySelectorAll('#filter-chips .chip').forEach((c) => c.classList.toggle('active', c === chip));
+      renderFilesGrid();
+    });
+  });
+
+  $('btn-nav-back').addEventListener('click', () => {
+    if (state.folderStack.length > 1) {
+      state.folderStack.pop();
+      loadCurrentFolder(true);
+    }
+  });
+
+  document.querySelectorAll('.bottom-nav .nav-item').forEach((btn) => {
+    btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+  });
+
+  $('inp-upload-media').addEventListener('change', (e) => {
+    uploadSelectedFiles(e.target.files);
+    e.target.value = '';
+  });
+  $('inp-upload-any').addEventListener('change', (e) => {
+    uploadSelectedFiles(e.target.files);
+    e.target.value = '';
+  });
+
+  $('sheet-backdrop').addEventListener('click', (e) => {
+    if (e.target === $('sheet-backdrop')) closeSheet();
+  });
+
+  // Fullscreen Media Viewer Controls
+  $('mv-close').addEventListener('click', () => {
+    $('media-viewer').classList.add('hidden');
+    cleanupViewerBlob();
+  });
+  $('mv-download').addEventListener('click', () => {
+    const f = state.viewerItems[state.viewerIndex];
+    if (f) downloadOrShareFile(f, Boolean(navigator.share));
+  });
+  $('mv-more').addEventListener('click', () => {
+    const f = state.viewerItems[state.viewerIndex];
+    if (f) openItemActionsSheet(f, false);
+  });
+  $('mv-prev').addEventListener('click', () => {
+    if (state.viewerItems.length <= 1) return;
+    state.viewerIndex = (state.viewerIndex - 1 + state.viewerItems.length) % state.viewerItems.length;
+    renderCurrentViewerItem();
+  });
+  $('mv-next').addEventListener('click', () => {
+    if (state.viewerItems.length <= 1) return;
+    state.viewerIndex = (state.viewerIndex + 1) % state.viewerItems.length;
+    renderCurrentViewerItem();
+  });
+
+  // Swipe left/right inside lightbox on touchscreens
+  let touchX0 = 0;
+  $('mv-stage').addEventListener('touchstart', (e) => {
+    if (e.touches.length === 1) touchX0 = e.touches[0].clientX;
+  }, { passive: true });
+  $('mv-stage').addEventListener('touchend', (e) => {
+    if (!touchX0 || state.viewerItems.length <= 1) return;
+    const dx = e.changedTouches[0].clientX - touchX0;
+    touchX0 = 0;
+    if (Math.abs(dx) > 65) {
+      state.viewerIndex = (state.viewerIndex + (dx < 0 ? 1 : -1) + state.viewerItems.length) % state.viewerItems.length;
+      renderCurrentViewerItem();
+    }
+  }, { passive: true });
+
+  // Team Chat Controls
+  $('btn-chat-refresh').addEventListener('click', () => { syncChatMeta(); toast('Chat synced'); });
+  $('btn-chat-back').addEventListener('click', () => {
+    state.chatActiveRoomId = null;
+    $('chat-thread-view').classList.add('hidden');
+    $('chat-rooms-view').classList.remove('hidden');
+    renderChatRooms();
+  });
+  $('chat-send-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const inp = $('inp-chat-msg');
+    const txt = inp.value;
+    if (!txt.trim()) return;
+    inp.value = '';
+    try { await sendTextMessage(txt); } catch (err) { toast(`Send failed: ${err.message}`); }
+  });
+  $('inp-chat-photo').addEventListener('change', async (e) => {
+    const f = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (f) {
+      try { await sendPhotoMessage(f); } catch (err) { toast(`Photo failed: ${err.message}`); }
+    }
+  });
+
+  // Auto-restore saved session if user previously logged in
+  try {
+    const saved = JSON.parse(localStorage.getItem('fh_saved_user') || 'null');
+    if (saved && saved.username && saved.password) {
+      handleLogin(saved.username, saved.password, true);
+    }
+  } catch (_) {}
+}
+
+document.addEventListener('DOMContentLoaded', init);
