@@ -203,6 +203,7 @@ const state = {
   chatPollTimer: null,
   lastChatPing: 0,
   lastVaultUpdated: 0,
+  lastVaultSig: '',
 };
 
 function t(key) {
@@ -442,7 +443,24 @@ function getPrivacyRule(item, isFolder) {
   return matched;
 }
 
+function isItemTombstoned(item) {
+  const tombs = (state.vault && state.vault.mirror_tombstones) || {};
+  if (!item || !item.name || !Object.keys(tombs).length) return false;
+  const parts = state.folderStack.slice(1).map((s) => s.name).filter(Boolean);
+  parts.push(item.name);
+  const rel = parts.join('/').toLowerCase();
+  if (!rel) return false;
+  const tTs = Number(tombs[`lan_${encodeBase64UrlUtf8(rel)}`] || 0);
+  if (!tTs) return false;
+  // If re-uploaded strictly after deletion (+5s grace), allow it; otherwise hide immediately!
+  const modMs = item.modifiedTime ? Date.parse(item.modifiedTime) : 0;
+  const modSec = modMs > 0 ? Math.floor(modMs / 1000) : 0;
+  if (modSec > tTs + 5) return false;
+  return true;
+}
+
 function canViewItem(item, isFolder) {
+  if (isItemTombstoned(item)) return false;
   const rule = getPrivacyRule(item, isFolder);
   if (!rule) return true;
   if (isAdmin()) return true;
@@ -501,21 +519,31 @@ async function ensureAccessToken(acc) {
 async function gdFetch(acc, url, opts = {}) {
   const token = await ensureAccessToken(acc);
   const headers = Object.assign({}, opts.headers || {}, { Authorization: `Bearer ${token}` });
-  const r = await fetch(url, Object.assign({}, opts, { headers }));
+  const r = await fetch(url, Object.assign({ cache: 'no-store' }, opts, { headers }));
   if (r.status === 401) {
     delete state.tokenCache[acc.id];
     acc.token_expires_at = 0;
     const tok2 = await ensureAccessToken(acc);
     const headers2 = Object.assign({}, opts.headers || {}, { Authorization: `Bearer ${tok2}` });
-    return fetch(url, Object.assign({}, opts, { headers: headers2 }));
+    return fetch(url, Object.assign({ cache: 'no-store' }, opts, { headers: headers2 }));
   }
   return r;
+}
+
+function computeVaultSig(fv) {
+  if (!fv || typeof fv !== 'object') return '';
+  const lu = Number(fv.gdrive_last_updated_at || 0);
+  const tombKeys = Object.keys(fv.mirror_tombstones || {}).sort();
+  const privKeys = Object.keys(fv.privacy_rules || {}).sort();
+  const ownerKeys = Object.keys(fv.item_owners || {}).sort();
+  return `${lu}|t:${tombKeys.length}:${tombKeys[tombKeys.length - 1] || ''}|p:${privKeys.length}|o:${ownerKeys.length}`;
 }
 
 async function refreshCloudPoolMeta(silent = false) {
   const fv = await fbGet('/general/image_tabs/file_vault__dot__json.json');
   state.vault = fv && typeof fv === 'object' ? fv : {};
   state.lastVaultUpdated = Number(state.vault.gdrive_last_updated_at || 0);
+  state.lastVaultSig = computeVaultSig(state.vault);
   let accs = Array.isArray(state.vault.gdrive_accounts) ? state.vault.gdrive_accounts : [];
   if (!accs.length && state.vault.gdrive_config && state.vault.gdrive_config.refresh_token) {
     accs = [Object.assign({ id: 'gd_primary', label: 'Drive 1' }, state.vault.gdrive_config)];
@@ -1403,8 +1431,10 @@ async function deleteItem(item) {
       const tKey = `lan_${encodeBase64UrlUtf8(rel)}`;
       const tombs = Object.assign({}, (state.vault && state.vault.mirror_tombstones) || {});
       tombs[tKey] = Math.floor(Date.now() / 1000);
+      if (state.vault) state.vault.mirror_tombstones = tombs;
       await fbPatch('/general/image_tabs/file_vault__dot__json.json', { mirror_tombstones: tombs });
     }
+    state.thumbBlobCache.delete(item.id);
     await notifyVaultChanged();
     toast(`🗑️ Deleted ${item.name}`);
     $('media-viewer').classList.add('hidden');
@@ -1826,17 +1856,21 @@ function startLivePolling() {
       }
     } catch (_) { }
     try {
-      const lu = await fbGet('/general/image_tabs/file_vault__dot__json/gdrive_last_updated_at.json');
-      const lnum = Number(lu || 0);
-      if (lnum > state.lastVaultUpdated) {
-        state.lastVaultUpdated = lnum;
-        await refreshCloudPoolMeta(true);
-        if (state.activeTab === 'files') {
-          await loadCurrentFolder(false);
+      const fv = await fbGet('/general/image_tabs/file_vault__dot__json.json');
+      if (fv && typeof fv === 'object') {
+        const lnum = Number(fv.gdrive_last_updated_at || 0);
+        const sig = computeVaultSig(fv);
+        if (sig !== state.lastVaultSig || lnum > state.lastVaultUpdated) {
+          state.vault = fv;
+          state.lastVaultUpdated = lnum;
+          state.lastVaultSig = sig;
+          if (state.activeTab === 'files') {
+            await loadCurrentFolder(false);
+          }
         }
       }
     } catch (_) { }
-  }, 6000);
+  }, 4000);
 }
 
 /* ================= PASSWORD VERIFICATION (Matches Python utils/security.py 100%) ================= */
@@ -2032,7 +2066,7 @@ function init() {
     navigator.serviceWorker.addEventListener('controllerchange', () => {
       if (!reloaded) { reloaded = true; window.location.reload(); }
     });
-    navigator.serviceWorker.register('./sw.js?v=9').then((reg) => {
+    navigator.serviceWorker.register('./sw.js?v=10').then((reg) => {
       try { reg.update(); } catch (_) { }
     }).catch(() => { });
   }
@@ -2061,9 +2095,16 @@ function init() {
     renderFilesGrid();
   });
   $('btn-refresh').addEventListener('click', async () => {
+    for (const u of state.thumbBlobCache.values()) {
+      if (typeof u === 'string' && u.startsWith('blob:')) {
+        try { URL.revokeObjectURL(u); } catch (_) { }
+      }
+    }
+    state.thumbBlobCache.clear();
     await refreshCloudPoolMeta(true);
     await loadCurrentFolder(true);
-    toast('Refreshed');
+    const visCount = state.folders.filter((f) => canViewItem(f, true)).length + state.files.filter((f) => canViewItem(f, false)).length;
+    toast(`Refreshed · ${visCount} items`);
   });
 
   document.querySelectorAll('#filter-chips .chip').forEach((chip) => {
