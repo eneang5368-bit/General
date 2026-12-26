@@ -917,8 +917,16 @@ function renderFilesGrid() {
         box.classList.add('photo-fill');
         const moreBtn = box.querySelector('.card-more-btn');
         const privBadge = box.querySelector('.badge-privacy');
-        box.innerHTML = `<img class="tile-img" src="${url}" alt="" referrerpolicy="no-referrer" loading="lazy" />`;
+        const badgeHtml = isVid
+          ? `<span class="badge-video"><svg viewBox="0 0 16 16" width="11" height="11" fill="#fff"><path d="M4.5 2.8L13 8L4.5 13.2V2.8Z"/></svg></span>`
+          : (isAud
+            ? `<span class="badge-audio"><svg viewBox="0 0 16 16" width="12" height="12" fill="#fff"><path d="M11 2v8.2a2.6 2.6 0 1 1-1.6-2.4V4.5L6 5.4v5.8a2.6 2.6 0 1 1-1.6-2.4V3.5L11 2z"/></svg></span>`
+            : '');
+        box.innerHTML = `<div class="tile-media-frame"><img class="tile-img" src="${url}" alt="" referrerpolicy="no-referrer" loading="lazy" />${badgeHtml}</div>`;
+        const frameEl = box.querySelector('.tile-media-frame');
         const imgEl = box.querySelector('img');
+        if (privBadge && frameEl) frameEl.appendChild(privBadge);
+        if (moreBtn) box.appendChild(moreBtn);
         if (imgEl && !url.startsWith('blob:')) {
           imgEl.addEventListener('error', () => {
             if (!box.isConnected) return;
@@ -927,13 +935,6 @@ function renderFilesGrid() {
             if (privBadge) box.appendChild(privBadge);
             if (moreBtn) box.appendChild(moreBtn);
           }, { once: true });
-        }
-        if (privBadge) box.appendChild(privBadge);
-        if (moreBtn) box.appendChild(moreBtn);
-        if (isVid) {
-          box.insertAdjacentHTML('beforeend', `<span class="badge-video"><svg viewBox="0 0 16 16" width="11" height="11" fill="#fff"><path d="M4.5 2.8L13 8L4.5 13.2V2.8Z"/></svg></span>`);
-        } else if (isAud) {
-          box.insertAdjacentHTML('beforeend', `<span class="badge-audio"><svg viewBox="0 0 16 16" width="12" height="12" fill="#fff"><path d="M11 2v8.2a2.6 2.6 0 1 1-1.6-2.4V4.5L6 5.4v5.8a2.6 2.6 0 1 1-1.6-2.4V3.5L11 2z"/></svg></span>`);
         }
       }));
     }
@@ -1926,7 +1927,7 @@ function init() {
     navigator.serviceWorker.addEventListener('controllerchange', () => {
       if (!reloaded) { reloaded = true; window.location.reload(); }
     });
-    navigator.serviceWorker.register('./sw.js?v=4').then((reg) => {
+    navigator.serviceWorker.register('./sw.js?v=5').then((reg) => {
       try { reg.update(); } catch (_) {}
     }).catch(() => {});
   }
