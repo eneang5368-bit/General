@@ -4,7 +4,7 @@
    Zero secrets bundled; authenticates live against /general/users.json.
    ========================================================================== */
 
-const PWA_APP_VERSION = 28;
+const PWA_APP_VERSION = 29;
 const FB_BASE = 'https://lokbdey-939bc-default-rtdb.asia-southeast1.firebasedatabase.app';
 const GD_TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const GD_FILES_URL = 'https://www.googleapis.com/drive/v3/files';
@@ -2862,7 +2862,7 @@ function init() {
     navigator.serviceWorker.addEventListener('controllerchange', () => {
       if (!reloaded) { reloaded = true; window.location.reload(); }
     });
-    navigator.serviceWorker.register('./sw.js?v=28').then((reg) => {
+    navigator.serviceWorker.register('./sw.js?v=29').then((reg) => {
       try { reg.update(); } catch (_) { }
     }).catch(() => { });
   }
