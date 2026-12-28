@@ -2404,14 +2404,20 @@ function openProfileSheet() {
     }
     root.querySelector('#btn-logout').addEventListener('click', () => {
       stopMiniAudioBar();
+      cleanupViewerBlob();
+      if ($('media-viewer')) $('media-viewer').classList.add('hidden');
       localStorage.removeItem('fh_saved_user');
       localStorage.removeItem('fh_boot_snap_v1');
       clearInterval(state.chatPollTimer);
       state.user = null;
       closeSheet();
+      $('inp-username').value = '';
+      $('inp-password').value = '';
+      if ($('login-error')) $('login-error').classList.add('hidden');
       $('app-shell').classList.add('hidden');
       $('login-screen').classList.remove('hidden');
       updateInstallUi();
+      preloadLoginAccounts();
     });
   });
 }
@@ -2878,16 +2884,15 @@ async function verifyPassword(plainPassword, storedHash) {
 
 /* ================= SIGN IN FLOW ================= */
 async function preloadLoginAccounts() {
-  try {
-    const users = await fbGet('/general/users.json');
-    const arr = (Array.isArray(users) ? users : []).filter((u) => u && u.username && !u.blocked);
-    if (!arr.length) return;
+  const box = $('login-user-pills');
+  const paintList = (rawArr) => {
+    const arr = (Array.isArray(rawArr) ? rawArr : []).filter((u) => u && u.username && !u.blocked);
+    if (!arr.length || !box) return;
     const admins = arr.filter((u) => u.role === 'Admin');
     const members = arr.filter((u) => u.role !== 'Admin');
     const ordered = [...admins, ...members];
     state.users = ordered;
 
-    const box = $('login-user-pills');
     const selectAccount = (uObj, autoFocus = false) => {
       $('inp-username').value = uObj.username;
       $('inp-password').value = '';
@@ -2928,10 +2933,21 @@ async function preloadLoginAccounts() {
 
     renderPills();
     // Auto-select first account so user never needs to type a username!
-    if (!$('inp-username').value.trim() && ordered[0]) {
+    const curVal = $('inp-username').value.trim().toLowerCase();
+    const curMatch = curVal ? ordered.find((x) => x.username.toLowerCase() === curVal) : null;
+    if (!curMatch && ordered[0]) {
       selectAccount(ordered[0], false);
     }
     Promise.all(ordered.map((u) => loadUserAvatar(u))).then(renderPills);
+  };
+
+  // Instant 0ms render from in-memory users (e.g. right after Sign Out) while refreshing live from Firebase!
+  if (Array.isArray(state.users) && state.users.length) {
+    paintList(state.users);
+  }
+  try {
+    const users = await fbGet('/general/users.json');
+    paintList(users);
   } catch (_) { }
 }
 
