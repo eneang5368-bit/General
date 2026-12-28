@@ -1385,11 +1385,24 @@ function renderFilesGrid() {
         box.classList.add('photo-fill');
         const moreBtn = box.querySelector('.card-more-btn');
         const privBadge = box.querySelector('.badge-privacy');
+        const DESIGN_BADGE_MAP = {
+          PSD: { t: 'Ps', bg: '#001e36', fg: '#31a8ff' },
+          PSB: { t: 'Ps', bg: '#001e36', fg: '#31a8ff' },
+          CDR: { t: 'CDR', bg: '#14532d', fg: '#4ade80' },
+          AI:  { t: 'Ai', bg: '#330000', fg: '#ff9a00' },
+          EPS: { t: 'EPS', bg: '#2e1065', fg: '#c084fc' },
+          PDF: { t: 'PDF', bg: '#7f1d1d', fg: '#f87171' },
+          TIF: { t: 'TIF', bg: '#78350f', fg: '#fbbf24' },
+          TIFF:{ t: 'TIF', bg: '#78350f', fg: '#fbbf24' },
+        };
+        const dBadge = DESIGN_BADGE_MAP[file.ext];
         const badgeHtml = isVid
           ? `<span class="badge-video"><svg viewBox="0 0 16 16" width="11" height="11" fill="#fff"><path d="M4.5 2.8L13 8L4.5 13.2V2.8Z"/></svg></span>`
           : (isAud
             ? `<span class="badge-audio"><svg viewBox="0 0 16 16" width="12" height="12" fill="#fff"><path d="M11 2v8.2a2.6 2.6 0 1 1-1.6-2.4V4.5L6 5.4v5.8a2.6 2.6 0 1 1-1.6-2.4V3.5L11 2z"/></svg></span>`
-            : '');
+            : (dBadge
+              ? `<span class="badge-design-ext" style="background:${dBadge.bg};color:${dBadge.fg};border-color:${dBadge.fg};">${dBadge.t}</span>`
+              : ''));
         box.innerHTML = `<div class="tile-media-frame"><img class="tile-img" src="${url}" alt="" referrerpolicy="no-referrer" loading="lazy" decoding="async" />${badgeHtml}</div>`;
         const frameEl = box.querySelector('.tile-media-frame');
         const imgEl = box.querySelector('img');
