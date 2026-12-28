@@ -1256,7 +1256,7 @@ body {
   inset: 0;
   background: rgba(5, 10, 22, 0.56);
   backdrop-filter: blur(4px);
-  z-index: 60;
+  z-index: 95;
   display: flex;
   align-items: flex-end;
   justify-content: center;
