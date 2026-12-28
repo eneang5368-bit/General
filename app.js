@@ -745,13 +745,24 @@ const ThumbDB = (() => {
   };
 })();
 
+const MEDIA_BLOB_MAX_SINGLE_BYTES = 20 * 1024 * 1024;
+const MEDIA_BLOB_MAX_TOTAL_BYTES = 45 * 1024 * 1024;
+const AUTO_FULLRES_IMAGE_MAX_BYTES = 8 * 1024 * 1024;
+const AUTO_LOAD_VIDEO_MAX_BYTES = 60 * 1024 * 1024;
+
 function cacheMediaBlobLRU(fileId, blob, mime) {
-  if (!fileId || !blob || blob.size > 20 * 1024 * 1024) return;
+  if (!fileId || !blob || blob.size > MEDIA_BLOB_MAX_SINGLE_BYTES) return;
   if (state.mediaBlobCache.has(fileId)) state.mediaBlobCache.delete(fileId);
   state.mediaBlobCache.set(fileId, { blob, mime, ts: Date.now() });
-  while (state.mediaBlobCache.size > 10) {
-    const oldest = state.mediaBlobCache.keys().next().value;
-    state.mediaBlobCache.delete(oldest);
+  let totalBytes = 0;
+  for (const item of state.mediaBlobCache.values()) {
+    totalBytes += (item && item.blob) ? item.blob.size : 0;
+  }
+  while ((state.mediaBlobCache.size > 10 || totalBytes > MEDIA_BLOB_MAX_TOTAL_BYTES) && state.mediaBlobCache.size > 1) {
+    const oldestKey = state.mediaBlobCache.keys().next().value;
+    const oldestVal = state.mediaBlobCache.get(oldestKey);
+    totalBytes -= (oldestVal && oldestVal.blob) ? oldestVal.blob.size : 0;
+    state.mediaBlobCache.delete(oldestKey);
   }
 }
 
@@ -764,8 +775,17 @@ function preloadAdjacentViewerImages() {
   ];
   for (const idx of idxs) {
     const f = state.viewerItems[idx];
-    if (!f || !IMAGE_EXTS.has(f.ext) || f.size > 12 * 1024 * 1024) continue;
+    if (!f || !IMAGE_EXTS.has(f.ext)) continue;
     if (state.mediaBlobCache.has(f.id)) continue;
+    // Large print images (> 6 MB): warm crisp Drive HD preview only (0 RAM bloat, 0 ms swipe!)
+    if (Number(f.size || 0) > 6 * 1024 * 1024) {
+      if (f.thumbnailLink) {
+        const preImg = new Image();
+        preImg.referrerPolicy = 'no-referrer';
+        preImg.src = f.thumbnailLink.replace(/=s\d+$/, '=s2048');
+      }
+      continue;
+    }
     const mime = mimeForExt(f.ext, 'image/jpeg');
     gdFetch(acc, `${GD_FILES_URL}/${f.id}?alt=media`).then(async (r) => {
       if (!r.ok) return;
@@ -1573,6 +1593,11 @@ function applyImageZoom(animate = false) {
 }
 
 function cleanupViewerBlob() {
+  // Immediately abort any in-flight large file fetch when swiping or closing viewer!
+  if (state._activeViewerAbort) {
+    try { state._activeViewerAbort.abort(); } catch (_) { }
+    state._activeViewerAbort = null;
+  }
   // Immediately pause, mute, unload & remove any active <video> or <audio> so sound NEVER keeps playing after closing!
   const stage = $('mv-stage');
   if (stage) {
@@ -1621,6 +1646,9 @@ async function renderCurrentViewerItem() {
   if (!file) return;
   cleanupViewerBlob();
   const viewerReqId = (state._viewerReqSeq = (state._viewerReqSeq || 0) + 1);
+  const abortCtrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  state._activeViewerAbort = abortCtrl;
+  const reqSignal = abortCtrl ? abortCtrl.signal : undefined;
   const stage = $('mv-stage');
   const saveBtn = $('mv-save-phone');
   if (saveBtn) {
@@ -1633,6 +1661,42 @@ async function renderCurrentViewerItem() {
 
   const acc = getActiveAccount();
   if (!acc) return;
+
+  const fileSize = Number(file.size || 0);
+
+  async function loadAndPlayVideoBlob() {
+    const mime = mimeForExt(file.ext, 'video/mp4');
+    const poster = file.thumbnailLink
+      ? file.thumbnailLink.replace(/=s\d+$/, '=s960')
+      : (state.thumbBlobCache.get(file.id) || '');
+    const cached = state.mediaBlobCache.get(file.id);
+    if (!cached) {
+      stage.innerHTML = `
+        <div class="mv-file-card">
+          ${poster ? `<img src="${poster}" alt="" referrerpolicy="no-referrer" style="max-width:240px;max-height:150px;border-radius:10px;object-fit:cover;margin-bottom:8px;" />` : '<div class="big-ic">🎬</div>'}
+          <div class="mv-loader" style="padding:4px 0;"><div class="spinner"></div></div>
+          <div id="mv-vid-prog" class="finfo">0% · ${escapeHtml(fmtSize(fileSize))}</div>
+        </div>
+      `;
+    }
+    const blob = cached ? cached.blob : await gdDownloadBlobWithProgress(acc, file, mime, (pct, loaded, total) => {
+      if (viewerReqId !== state._viewerReqSeq) return;
+      const el = $('mv-vid-prog');
+      if (el) el.textContent = `${pct}% · ${fmtSize(loaded)} / ${fmtSize(total || fileSize)}`;
+    }, reqSignal);
+    if (viewerReqId !== state._viewerReqSeq) return;
+    cacheMediaBlobLRU(file.id, blob, mime);
+    const url = URL.createObjectURL(blob);
+    state.activeBlobUrl = url;
+    state.activeBlob = blob;
+    state.activeBlobFile = file;
+    stage.innerHTML = `<video id="mv-video-el" controls playsinline webkit-playsinline preload="auto" ${poster ? `poster="${poster}"` : ''}><source src="${url}" type="${mime}"></video>`;
+    const vEl = $('mv-video-el');
+    if (vEl) {
+      vEl.load();
+      vEl.play().catch(() => { });
+    }
+  }
 
   try {
     if (IMAGE_EXTS.has(file.ext)) {
@@ -1650,31 +1714,34 @@ async function renderCurrentViewerItem() {
 
       // INSTANT 0ms PREVIEW (Zero loading/download bar!): show crisp HD Drive preview immediately!
       const instantPreview = file.thumbnailLink
-        ? file.thumbnailLink.replace(/=s\d+$/, '=s1600')
+        ? file.thumbnailLink.replace(/=s\d+$/, '=s2048')
         : (state.thumbBlobCache.get(file.id) || '');
 
       if (instantPreview) {
         stage.innerHTML = `<img id="mv-live-img" src="${instantPreview}" alt="${escapeHtml(file.name)}" referrerpolicy="no-referrer" decoding="async" />`;
         preloadAdjacentViewerImages();
-        // Silently fetch original full-res file in background so zooming & Save to Phone use 100% original quality!
-        gdFetch(acc, `${GD_FILES_URL}/${file.id}?alt=media`).then(async (r) => {
-          if (!r.ok || viewerReqId !== state._viewerReqSeq) return;
-          const blob = new Blob([await r.arrayBuffer()], { type: mime });
-          if (viewerReqId !== state._viewerReqSeq) return;
-          cacheMediaBlobLRU(file.id, blob, mime);
-          const url = URL.createObjectURL(blob);
-          state.activeBlobUrl = url;
-          state.activeBlob = blob;
-          state.activeBlobFile = file;
-          const imgEl = $('mv-live-img');
-          if (imgEl && imgEl.isConnected) imgEl.src = url;
-        }).catch(() => { });
+        // Only auto-fetch full original in background for light images (<= 8 MB) so large print files NEVER stall mobile RAM/data!
+        // Tapping "Save to Phone" always downloads the 100% untouched original file.
+        if (fileSize <= AUTO_FULLRES_IMAGE_MAX_BYTES) {
+          gdFetch(acc, `${GD_FILES_URL}/${file.id}?alt=media`, { signal: reqSignal }).then(async (r) => {
+            if (!r.ok || viewerReqId !== state._viewerReqSeq) return;
+            const blob = new Blob([await r.arrayBuffer()], { type: mime });
+            if (viewerReqId !== state._viewerReqSeq) return;
+            cacheMediaBlobLRU(file.id, blob, mime);
+            const url = URL.createObjectURL(blob);
+            state.activeBlobUrl = url;
+            state.activeBlob = blob;
+            state.activeBlobFile = file;
+            const imgEl = $('mv-live-img');
+            if (imgEl && imgEl.isConnected) imgEl.src = url;
+          }).catch(() => { });
+        }
         return;
       }
 
       // Fallback when Drive hasn't generated a thumbnail yet: clean minimal spinner (no download bar)
       stage.innerHTML = `<div class="mv-loader"><div class="spinner"></div></div>`;
-      const r = await gdFetch(acc, `${GD_FILES_URL}/${file.id}?alt=media`);
+      const r = await gdFetch(acc, `${GD_FILES_URL}/${file.id}?alt=media`, { signal: reqSignal });
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       const blob = new Blob([await r.arrayBuffer()], { type: mime });
       if (viewerReqId !== state._viewerReqSeq) return;
@@ -1691,43 +1758,48 @@ async function renderCurrentViewerItem() {
       if (bgAud && !bgAud.paused) {
         try { bgAud.pause(); updateMiniAudioPlayBtn(); } catch (_) { }
       }
-      const mime = mimeForExt(file.ext, 'video/mp4');
       const cached = state.mediaBlobCache.get(file.id);
-      if (!cached) {
-        stage.innerHTML = `<div class="mv-loader"><div class="spinner"></div></div>`;
-      }
-      const blob = cached ? cached.blob : await (async () => {
-        const r = await gdFetch(acc, `${GD_FILES_URL}/${file.id}?alt=media`);
-        if (!r.ok) throw new Error(`HTTP ${r.status}`);
-        return new Blob([await r.arrayBuffer()], { type: mime });
-      })();
-      if (viewerReqId !== state._viewerReqSeq) return;
-      cacheMediaBlobLRU(file.id, blob, mime);
-      const url = URL.createObjectURL(blob);
-      state.activeBlobUrl = url;
-      state.activeBlob = blob;
-      state.activeBlobFile = file;
-      const poster = state.thumbBlobCache.get(file.id) || '';
-      stage.innerHTML = `<video id="mv-video-el" controls playsinline webkit-playsinline preload="auto" ${poster ? `poster="${poster}"` : ''}><source src="${url}" type="${mime}"></video>`;
-      const vEl = $('mv-video-el');
-      if (vEl) {
-        vEl.load();
-        vEl.play().catch(() => { });
+      if (cached || fileSize <= AUTO_LOAD_VIDEO_MAX_BYTES) {
+        await loadAndPlayVideoBlob();
+      } else {
+        // Guard against accidentally loading 100 MB - 2 GB videos into phone RAM while swiping!
+        const poster = file.thumbnailLink
+          ? file.thumbnailLink.replace(/=s\d+$/, '=s960')
+          : (state.thumbBlobCache.get(file.id) || '');
+        stage.innerHTML = `
+          <div class="mv-file-card">
+            ${poster ? `<img src="${poster}" alt="" referrerpolicy="no-referrer" style="max-width:260px;max-height:170px;border-radius:12px;object-fit:cover;margin-bottom:8px;" />` : '<div class="big-ic">🎬</div>'}
+            <div class="fname">${escapeHtml(file.name)}</div>
+            <div class="finfo">${escapeHtml(file.ext)} · ${escapeHtml(fmtSize(fileSize))}</div>
+            <button class="mv-dl-cta" id="mv-vid-play-now" type="button">▶ Play Video</button>
+          </div>
+        `;
+        $('mv-vid-play-now').addEventListener('click', () => {
+          loadAndPlayVideoBlob().catch((err) => {
+            if (err && err.name === 'AbortError') return;
+            if (viewerReqId !== state._viewerReqSeq) return;
+            toast(err.message || 'Video load failed');
+          });
+        });
       }
     } else if (AUDIO_EXTS.has(file.ext)) {
-      stage.innerHTML = `<div class="mv-loader"><div class="spinner"></div></div>`;
-      const r = await gdFetch(acc, `${GD_FILES_URL}/${file.id}?alt=media`);
-      if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      const buf = await r.arrayBuffer();
-      if (viewerReqId !== state._viewerReqSeq) return;
+      stage.innerHTML = `<div class="mv-loader"><div class="spinner"></div><div id="mv-aud-prog" class="finfo" style="margin-top:8px;"></div></div>`;
       const mime = mimeForExt(file.ext, 'audio/mpeg');
-      const blob = new Blob([buf], { type: mime });
+      const blob = await gdDownloadBlobWithProgress(acc, file, mime, (pct, loaded, total) => {
+        if (viewerReqId !== state._viewerReqSeq) return;
+        const el = $('mv-aud-prog');
+        if (el && (total || fileSize) > 8 * 1024 * 1024) {
+          el.textContent = `${pct}% · ${fmtSize(loaded)} / ${fmtSize(total || fileSize)}`;
+        }
+      }, reqSignal);
+      if (viewerReqId !== state._viewerReqSeq) return;
       const url = URL.createObjectURL(blob);
       state.activeBlobUrl = url;
       state.activeBlob = blob;
       state.activeBlobFile = file;
       let coverUrl = state.thumbBlobCache.get(file.id) || null;
-      if (!coverUrl && file.ext === 'MP3') {
+      if (!coverUrl && file.ext === 'MP3' && blob.size <= 25 * 1024 * 1024) {
+        const buf = await blob.arrayBuffer();
         const art = extractId3AlbumArtBlob(buf);
         if (art) coverUrl = await verifyImageBlobToObjectUrl(art);
       }
@@ -1737,9 +1809,9 @@ async function renderCurrentViewerItem() {
           <audio src="${url}" controls autoplay></audio>
         </div>
       `;
-    } else if (file.thumbnailLink && (file.ext === 'PDF' || file.ext === 'PSD' || file.ext === 'AI')) {
-      const hd = file.thumbnailLink.replace(/=s\d+$/, '=s1200');
-      stage.innerHTML = `<img src="${hd}" alt="${escapeHtml(file.name)}" referrerpolicy="no-referrer" />`;
+    } else if (file.thumbnailLink && (file.ext === 'PDF' || file.ext === 'PSD' || file.ext === 'PSB' || file.ext === 'AI')) {
+      const hd = file.thumbnailLink.replace(/=s\d+$/, '=s1600');
+      stage.innerHTML = `<img src="${hd}" alt="${escapeHtml(file.name)}" referrerpolicy="no-referrer" decoding="async" />`;
     } else {
       stage.innerHTML = `
         <div class="mv-file-card">
@@ -1752,6 +1824,7 @@ async function renderCurrentViewerItem() {
       $('mv-card-dl').addEventListener('click', () => downloadOrShareFile(file, false));
     }
   } catch (err) {
+    if (err && err.name === 'AbortError') return;
     if (viewerReqId !== state._viewerReqSeq) return;
     stage.innerHTML = `
       <div class="mv-file-card">
@@ -1814,8 +1887,9 @@ function flashViewerSaveDone() {
   }, 2400);
 }
 
-async function gdDownloadBlobWithProgress(acc, file, mime, onProgress) {
-  const r = await gdFetch(acc, `${GD_FILES_URL}/${file.id}?alt=media`);
+async function gdDownloadBlobWithProgress(acc, file, mime, onProgress, signal = undefined) {
+  const fetchOpts = signal ? { signal } : {};
+  const r = await gdFetch(acc, `${GD_FILES_URL}/${file.id}?alt=media`, fetchOpts);
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
   const headerLen = Number(r.headers.get('Content-Length') || 0);
   const total = headerLen > 0 ? headerLen : Math.max(0, Number(file.size || 0));
