@@ -1390,10 +1390,6 @@ function renderFilesGrid() {
           PSB: { t: 'Ps', bg: '#001e36', fg: '#31a8ff' },
           CDR: { t: 'CDR', bg: '#14532d', fg: '#4ade80' },
           AI:  { t: 'Ai', bg: '#330000', fg: '#ff9a00' },
-          EPS: { t: 'EPS', bg: '#2e1065', fg: '#c084fc' },
-          PDF: { t: 'PDF', bg: '#7f1d1d', fg: '#f87171' },
-          TIF: { t: 'TIF', bg: '#78350f', fg: '#fbbf24' },
-          TIFF:{ t: 'TIF', bg: '#78350f', fg: '#fbbf24' },
         };
         const dBadge = DESIGN_BADGE_MAP[file.ext];
         const badgeHtml = isVid
