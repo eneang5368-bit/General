@@ -384,8 +384,10 @@ async function loadUserAvatar(userObj) {
       return cachedUrl;
     }
   } catch (_) { }
-  const safeBase = filePart.replace(/[^a-zA-Z0-9]/g, '_');
-  const candidates = [safeBase, `avatars_${safeBase}`];
+  // Match Python firebase_sync._make_safe_key EXACTLY (Unicode /u flag so emojis count as 1 char, and keep '-')!
+  const safePy = filePart.replace(/[^a-zA-Z0-9_-]/gu, '_');
+  const safeLegacy = filePart.replace(/[^a-zA-Z0-9]/gu, '_');
+  const candidates = [...new Set([safePy, `avatars_${safePy}`, safeLegacy, `avatars_${safeLegacy}`])];
   for (const ck of candidates) {
     try {
       const res = await fbGet(`/general/images/${ck}.json`);
